@@ -164,7 +164,7 @@ bool doStartTimer = false;
 
 static bool alreadyTLMresp = false;
 // The serial protocol in use before the TX switched us to MAVLink, restored when it switches back
-static eSerialProtocol protocolBeforeMavlink = PROTOCOL_CRSF;
+static eSerialProtocol protocolBeforeMavlink = PROTOCOL_MAVLINK;
 
 //////////////////////////////////////////////////////////////
 
