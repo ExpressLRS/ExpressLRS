@@ -734,6 +734,13 @@ const HARDWARE_SCHEMA = [
                 desc: 'If the fan is controlled by PWM'
             },
             {
+                id: 'misc_fan_pwm_freq',
+                label: 'Fan PWM frequency',
+                type: 'uint',
+                size: 5,
+                desc: 'PWM frequency in Hz (default 25000 for 4-wire fans). Use 200-1000 for 2/3-wire fans that have their supply switched by the PWM pin'
+            },
+            {
                 id: 'misc_fan_speeds',
                 label: 'Fan PWM output values',
                 type: 'array',

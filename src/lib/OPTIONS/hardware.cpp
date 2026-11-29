@@ -112,6 +112,7 @@ typedef enum {
     X(HARDWARE_misc_buzzer, "misc_buzzer", INT) \
     X(HARDWARE_misc_fan_en, "misc_fan_en", INT) \
     X(HARDWARE_misc_fan_pwm, "misc_fan_pwm", INT) \
+    X(HARDWARE_misc_fan_pwm_freq, "misc_fan_pwm_freq", INT) \
     X(HARDWARE_misc_fan_tacho, "misc_fan_tacho", INT) \
     X(HARDWARE_misc_fan_speeds, "misc_fan_speeds", ARRAY) \
     X(HARDWARE_misc_fan_speeds_count, "misc_fan_speeds", COUNT) \
