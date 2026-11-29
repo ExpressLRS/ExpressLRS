@@ -5,7 +5,7 @@
 
 #include "CRSFRouter.h"
 #include "baro_bmp280.h"
-#include "baro_spl06.h"
+#include "baro_spx06.h"
 #include "logging.h"
 //#include "baro_bmp085.h"
 

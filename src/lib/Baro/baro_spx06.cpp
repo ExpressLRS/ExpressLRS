@@ -8,7 +8,7 @@
  * https://github.com/iNavFlight/inav
  ****/
 
-#include "baro_spl06.h"
+#include "baro_spx06.h"
 
 uint8_t SPL06::oversampleToRegVal(const uint8_t oversamples) const
 {
