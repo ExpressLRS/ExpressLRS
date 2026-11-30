@@ -30,7 +30,7 @@ const fhss_config_t domains[] = {
     // Thailand NBTC 920-925 MHz: 8 FHSS channels, 600 kHz spacing
     {"TH920",  FREQ_HZ_TO_REG_VAL(920500000), FREQ_HZ_TO_REG_VAL(924700000), 8, 922600000, 0},
     // Keep in sync with BR915_CONFIG in test/test_fhss/test_fhss.cpp
-    {"BR915",  FREQ_HZ_TO_REG_VAL(902400000), FREQ_HZ_TO_REG_VAL(927600000), 42, 915000000, 1, {{9, 21}}},
+    {"BR915",  FREQ_HZ_TO_REG_VAL(902700000), FREQ_HZ_TO_REG_VAL(927300000), 42, 915000000, 1, {{9, 21}}},
 };
 
 #if defined(RADIO_LR1121) || defined(RADIO_LR2021)
