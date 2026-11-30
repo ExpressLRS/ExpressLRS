@@ -78,7 +78,7 @@ int32_t FreqCorrection_2;
 uint32_t freq_spread;
 
 uint16_t primaryBandCount;
-uint8_t usableChannels;
+uint8_t FHSSusableChannels;
 
 #if defined(RADIO_LR1121) || defined(RADIO_LR2021) || defined(UNIT_TEST)
 // Variables for Dual Band radios
@@ -89,7 +89,7 @@ uint32_t freq_spread_DualBand;
 bool FHSSusePrimaryFreqBand = true;
 bool FHSSuseDualBand = false;
 uint16_t secondaryBandCount;
-uint8_t usableChannelsDual;
+uint8_t FHSSusableChannelsDual;
 #endif
 
 constexpr uint8_t VERSION_DOMAIN_MAXLEN = 26 + 1;   // max. number of characters (plus '\0') the Lua script can display
@@ -179,10 +179,10 @@ void FHSSrandomiseFHSSsequence(const uint32_t seed)
 
     sync_channel = getSyncChannel(FHSSconfig);
 
-    usableChannels = getUsableChannelCount(FHSSconfig);
+    FHSSusableChannels = getUsableChannelCount(FHSSconfig);
 
     DBGLN("Primary Domain %s, %u/%u channels, sync=%u",
-        FHSSconfig->domain, usableChannels, FHSSconfig->freq_count, sync_channel);
+        FHSSconfig->domain, FHSSusableChannels, FHSSconfig->freq_count, sync_channel);
 
     primaryBandCount = FHSSrandomiseFHSSsequenceBuild(seed, FHSSconfig, FHSSsequence);
 
@@ -192,10 +192,10 @@ void FHSSrandomiseFHSSsequence(const uint32_t seed)
 
     sync_channel_DualBand = getSyncChannel(FHSSconfigDualBand);
 
-    usableChannelsDual = getUsableChannelCount(FHSSconfigDualBand);
+    FHSSusableChannelsDual = getUsableChannelCount(FHSSconfigDualBand);
 
     DBGLN("Dual Domain %s, %u/%u channels, sync=%u",
-        FHSSconfigDualBand->domain, usableChannelsDual, FHSSconfigDualBand->freq_count, sync_channel_DualBand);
+        FHSSconfigDualBand->domain, FHSSusableChannelsDual, FHSSconfigDualBand->freq_count, sync_channel_DualBand);
 
     secondaryBandCount = FHSSrandomiseFHSSsequenceBuild(seed, FHSSconfigDualBand, FHSSsequence_DualBand);
 #endif
