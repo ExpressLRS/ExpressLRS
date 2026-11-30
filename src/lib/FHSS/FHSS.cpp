@@ -184,7 +184,7 @@ void FHSSrandomiseFHSSsequence(const uint32_t seed)
     DBGLN("Primary Domain %s, %u/%u channels, sync=%u",
         FHSSconfig->domain, usableChannels, FHSSconfig->freq_count, sync_channel);
 
-    primaryBandCount = FHSSrandomiseFHSSsequenceBuild(seed, FHSSconfig, sync_channel, FHSSsequence);
+    primaryBandCount = FHSSrandomiseFHSSsequenceBuild(seed, FHSSconfig, FHSSsequence);
 
 #if defined(RADIO_LR1121) || defined(RADIO_LR2021)
     FHSSconfigDualBand = &domainsDualBand[0];
@@ -197,7 +197,7 @@ void FHSSrandomiseFHSSsequence(const uint32_t seed)
     DBGLN("Dual Domain %s, %u/%u channels, sync=%u",
         FHSSconfigDualBand->domain, usableChannelsDual, FHSSconfigDualBand->freq_count, sync_channel_DualBand);
 
-    secondaryBandCount = FHSSrandomiseFHSSsequenceBuild(seed, FHSSconfigDualBand, sync_channel_DualBand, FHSSsequence_DualBand);
+    secondaryBandCount = FHSSrandomiseFHSSsequenceBuild(seed, FHSSconfigDualBand, FHSSsequence_DualBand);
 #endif
 
     // add frequency and regulatory domain to the string used by the Lua script
@@ -217,16 +217,13 @@ Approach:
   another random entry, excluding the sync channel.
 
 */
-uint16_t FHSSrandomiseFHSSsequenceBuild(const uint32_t seed, const fhss_config_t *config, uint8_t syncChannel, uint8_t *inSequence)
+uint16_t FHSSrandomiseFHSSsequenceBuild(const uint32_t seed, const fhss_config_t *config, uint8_t *inSequence)
 {
     rngSeed(seed);
 
     const uint8_t usableCount = getUsableChannelCount(config);
-    uint8_t syncIndex = 0;
-    while (getUsableChannel(config, syncIndex) != syncChannel)
-    {
-        syncIndex++;
-    }
+    const uint8_t syncChannel = getSyncChannel(config);
+    const uint8_t syncIndex = syncChannel - getExcludedCountBelow(config, syncChannel);
 
     // initialize the sequence array
     const uint16_t sequenceCount = (FHSS_SEQUENCE_LEN / usableCount) * usableCount;

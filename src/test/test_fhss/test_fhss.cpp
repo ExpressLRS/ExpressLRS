@@ -149,7 +149,7 @@ void test_fhss_no_exclusions_preserves_legacy_sequence(void)
             const uint16_t expectedCount = buildLegacySequence(
                 seed, freqCount, syncChannel, expected);
             const uint16_t actualCount = FHSSrandomiseFHSSsequenceBuild(
-                seed, &config, syncChannel, actual);
+                seed, &config, actual);
 
             TEST_ASSERT_EQUAL_UINT16(expectedCount, actualCount);
             TEST_ASSERT_EQUAL_MEMORY(expected, actual, FHSS_SEQUENCE_LEN);
@@ -173,14 +173,14 @@ void test_fhss_build_ignores_band_selection(void)
         memset(reference, POISON, sizeof(reference));
         memset(sequence, POISON, sizeof(sequence));
 
-        const uint16_t wholeBlocks = FHSSrandomiseFHSSsequenceBuild(SEED, &config, freqCount / 2, reference);
+        const uint16_t wholeBlocks = FHSSrandomiseFHSSsequenceBuild(SEED, &config, reference);
 
         // This state used to select an uninitialized config in native tests.
         secondaryBandCount = OTHER_BAND_COUNT;
         FHSSusePrimaryFreqBand = false;
 
         TEST_ASSERT_EQUAL_UINT16_MESSAGE(wholeBlocks,
-            FHSSrandomiseFHSSsequenceBuild(SEED, &config, freqCount / 2, sequence), msg);
+            FHSSrandomiseFHSSsequenceBuild(SEED, &config, sequence), msg);
         TEST_ASSERT_FALSE_MESSAGE(FHSSusePrimaryFreqBand, msg);
         TEST_ASSERT_EQUAL_MEMORY_MESSAGE(reference, sequence, FHSS_SEQUENCE_LEN, msg);
 
@@ -210,7 +210,7 @@ void test_fhss_build_excludes_channels_without_overflow(void)
     uint8_t sequence[FHSS_SEQUENCE_LEN];
     memset(sequence, POISON, sizeof(sequence));
 
-    const uint16_t sequenceCount = FHSSrandomiseFHSSsequenceBuild(SEED, &config, 22, sequence);
+    const uint16_t sequenceCount = FHSSrandomiseFHSSsequenceBuild(SEED, &config, sequence);
     TEST_ASSERT_EQUAL_UINT16((FHSS_SEQUENCE_LEN / BR915_USABLE_COUNT) * BR915_USABLE_COUNT, sequenceCount);
 
     for (uint16_t block = 0; block < sequenceCount; block += BR915_USABLE_COUNT)
@@ -238,7 +238,7 @@ void test_br915_gemini_frequencies_exclude_keep_out_zone(void)
         FREQ_SPREAD_SCALE / (BR915_CONFIG.freq_count - 1);
     sync_channel = 22;
     primaryBandCount = FHSSrandomiseFHSSsequenceBuild(
-        SEED, FHSSconfig, sync_channel, FHSSsequence);
+        SEED, FHSSconfig, FHSSsequence);
 
     for (uint16_t i = 0; i < primaryBandCount; i++)
     {

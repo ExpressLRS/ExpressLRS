@@ -82,9 +82,10 @@ extern char version_domain[];
 
 // create and randomise an FHSS sequence
 void FHSSrandomiseFHSSsequence(uint32_t seed);
-// Build one band's sequence and return the number of entries written, always
-// a whole multiple of the band's usable (non-excluded) channel count.
-uint16_t FHSSrandomiseFHSSsequenceBuild(uint32_t seed, const fhss_config_t *config, uint8_t sync_channel, uint8_t *sequence);
+// Build one band's sequence, starting each block with the band's sync channel,
+// and return the number of entries written, always a whole multiple of the
+// band's usable (non-excluded) channel count.
+uint16_t FHSSrandomiseFHSSsequenceBuild(uint32_t seed, const fhss_config_t *config, uint8_t *sequence);
 // Return the valid channel approximately half a band away from channel.
 uint8_t FHSSgetGeminiChannel(const fhss_config_t *config, uint8_t channel);
 
