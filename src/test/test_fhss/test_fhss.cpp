@@ -194,6 +194,24 @@ void test_fhss_build_ignores_band_selection(void)
     }
 }
 
+// Old and new firmware must agree on the Gemini pairing, the same way they do
+// on the sequence, so domains without exclusions must keep the original pairing.
+void test_fhss_no_exclusions_preserves_legacy_gemini_pairing(void)
+{
+    for (uint32_t freqCount : FREQ_COUNTS)
+    {
+        char msg[32];
+        snprintf(msg, sizeof(msg), "freqCount=%u", (unsigned)freqCount);
+        const fhss_config_t config = {"TEST", 0, 0, freqCount, 0, 0, {}};
+
+        for (uint8_t channel = 0; channel < freqCount; channel++)
+        {
+            TEST_ASSERT_EQUAL_UINT8_MESSAGE((channel + freqCount / 2) % freqCount,
+                FHSSgetGeminiChannel(&config, channel), msg);
+        }
+    }
+}
+
 // Copy of the BR915 entry in domains[] (lib/FHSS/FHSS.cpp). The native build
 // only compiles the SX128X domain table, so the two must be kept in sync by hand.
 static constexpr uint32_t BR915_FREQ_COUNT = 42;
@@ -282,6 +300,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_fhss_reg_same);
     RUN_TEST(test_fhss_no_exclusions_preserves_legacy_sequence);
     RUN_TEST(test_fhss_build_ignores_band_selection);
+    RUN_TEST(test_fhss_no_exclusions_preserves_legacy_gemini_pairing);
     RUN_TEST(test_fhss_build_excludes_channels_without_overflow);
     RUN_TEST(test_br915_gemini_frequencies_exclude_keep_out_zone);
     UNITY_END();
