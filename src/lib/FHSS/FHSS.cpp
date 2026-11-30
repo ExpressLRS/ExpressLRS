@@ -108,14 +108,26 @@ static bool isChannelExcluded(uint8_t channel, const fhss_config_t *config)
     return false;
 }
 
-static uint8_t getUsableChannelCount(const fhss_config_t *config)
+// Number of excluded channels below channel. Relies on the excluded ranges
+// being sorted and non-overlapping, so this costs one step per range.
+static ICACHE_RAM_ATTR uint8_t getExcludedCountBelow(const fhss_config_t *config, uint8_t channel)
 {
     uint8_t count = 0;
-    for (uint8_t channel = 0; channel < config->freq_count; channel++)
+    for (uint8_t i = 0; i < config->excluded_count; i++)
     {
-        count += !isChannelExcluded(channel, config);
+        const fhss_excluded_range_t &range = config->excluded_ranges[i];
+        if (channel > range.start)
+        {
+            const uint8_t end = channel <= range.end ? channel : range.end + 1;
+            count += end - range.start;
+        }
     }
     return count;
+}
+
+static ICACHE_RAM_ATTR uint8_t getUsableChannelCount(const fhss_config_t *config)
+{
+    return config->freq_count - getExcludedCountBelow(config, config->freq_count);
 }
 
 static uint8_t getSyncChannel(const fhss_config_t *config)
@@ -129,26 +141,30 @@ static uint8_t getSyncChannel(const fhss_config_t *config)
 }
 
 // Convert an index in the compact usable-channel list to a domain channel.
-static uint8_t getUsableChannel(const fhss_config_t *config, uint8_t index)
+// Skipping each sorted range in turn costs one step per range.
+static ICACHE_RAM_ATTR uint8_t getUsableChannel(const fhss_config_t *config, uint8_t index)
 {
-    for (uint8_t channel = 0; channel < config->freq_count; channel++)
+    uint8_t channel = index;
+    for (uint8_t i = 0; i < config->excluded_count; i++)
     {
-        if (!isChannelExcluded(channel, config) && index-- == 0)
+        const fhss_excluded_range_t &range = config->excluded_ranges[i];
+        if (channel >= range.start)
         {
-            return channel;
+            channel += range.end - range.start + 1;
         }
     }
-    return 0;
+    return channel;
 }
 
-uint8_t FHSSgetGeminiChannel(const fhss_config_t *config, const uint8_t channel)
+// Called on every hop in Gemini mode, so keep it in IRAM and cheap.
+ICACHE_RAM_ATTR uint8_t FHSSgetGeminiChannel(const fhss_config_t *config, const uint8_t channel)
 {
-    uint8_t index = 0;
-    for (uint8_t candidate = 0; candidate < channel; candidate++)
+    if (config->excluded_count == 0)
     {
-        index += !isChannelExcluded(candidate, config);
+        return (channel + config->freq_count / 2) % config->freq_count;
     }
 
+    const uint8_t index = channel - getExcludedCountBelow(config, channel);
     const uint8_t usableCount = getUsableChannelCount(config);
     return getUsableChannel(config, (index + usableCount / 2) % usableCount);
 }

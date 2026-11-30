@@ -37,6 +37,7 @@ typedef struct {
     uint32_t    freq_count;
     uint32_t    freq_center;
     uint8_t     excluded_count;  // Number of excluded channel ranges
+    // Excluded ranges must be in ascending order and must not overlap
     fhss_excluded_range_t excluded_ranges[FHSS_MAX_EXCLUDED_RANGES];
 } fhss_config_t;
 
