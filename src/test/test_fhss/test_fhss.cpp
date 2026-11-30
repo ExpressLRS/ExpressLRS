@@ -194,6 +194,8 @@ void test_fhss_build_ignores_band_selection(void)
     }
 }
 
+// Copy of the BR915 entry in domains[] (lib/FHSS/FHSS.cpp). The native build
+// only compiles the SX128X domain table, so the two must be kept in sync by hand.
 static constexpr uint32_t BR915_FREQ_COUNT = 42;
 static constexpr uint8_t BR915_EXCLUDED_START = 9;
 static constexpr uint8_t BR915_EXCLUDED_END = 21;
