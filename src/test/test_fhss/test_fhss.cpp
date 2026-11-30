@@ -215,14 +215,41 @@ void test_fhss_no_exclusions_preserves_legacy_gemini_pairing(void)
 // Copy of the BR915 entry in domains[] (lib/FHSS/FHSS.cpp). The native build
 // only compiles the SX128X domain table, so the two must be kept in sync by hand.
 static constexpr uint32_t BR915_FREQ_COUNT = 42;
-static constexpr uint8_t BR915_EXCLUDED_START = 9;
-static constexpr uint8_t BR915_EXCLUDED_END = 21;
+static constexpr uint8_t BR915_EXCLUDED_START = 8;
+static constexpr uint8_t BR915_EXCLUDED_END = 20;
 static constexpr uint32_t BR915_USABLE_COUNT =
     BR915_FREQ_COUNT - (BR915_EXCLUDED_END - BR915_EXCLUDED_START + 1);
 static const fhss_config_t BR915_CONFIG = {
     "BR915", 902700000, 927300000, BR915_FREQ_COUNT, 915000000, 1,
     {{BR915_EXCLUDED_START, BR915_EXCLUDED_END}}
 };
+
+// Brazil allows 902-907.5 MHz and 915-928 MHz, but not 907.5-915 MHz. A channel
+// is usable only when its whole 500 kHz signal fits inside an allowed band.
+void test_br915_channels_fit_allowed_bands(void)
+{
+    static constexpr uint32_t HALF_BANDWIDTH = 250000;
+    static constexpr uint32_t ALLOWED[][2] = {{902000000, 907500000}, {915000000, 928000000}};
+
+    const fhss_config_t &config = BR915_CONFIG;
+    const uint32_t spread = (config.freq_stop - config.freq_start) * FREQ_SPREAD_SCALE / (config.freq_count - 1);
+    TEST_ASSERT_EQUAL_UINT32(600000, spread);
+
+    for (uint8_t channel = 0; channel < config.freq_count; channel++)
+    {
+        const uint32_t centre = config.freq_start + spread * channel / FREQ_SPREAD_SCALE;
+        bool fits = false;
+        for (const auto &band : ALLOWED)
+        {
+            fits |= centre - HALF_BANDWIDTH >= band[0] && centre + HALF_BANDWIDTH <= band[1];
+        }
+
+        char msg[48];
+        snprintf(msg, sizeof(msg), "channel=%u centre=%u", channel, (unsigned)centre);
+        const bool excluded = channel >= BR915_EXCLUDED_START && channel <= BR915_EXCLUDED_END;
+        TEST_ASSERT_EQUAL_MESSAGE(!fits, excluded, msg);
+    }
+}
 
 void test_fhss_build_excludes_channels_without_overflow(void)
 {
@@ -256,7 +283,7 @@ void test_br915_gemini_frequencies_exclude_keep_out_zone(void)
     FHSSconfig = &BR915_CONFIG;
     freq_spread = (BR915_CONFIG.freq_stop - BR915_CONFIG.freq_start) *
         FREQ_SPREAD_SCALE / (BR915_CONFIG.freq_count - 1);
-    sync_channel = 22;
+    sync_channel = BR915_CONFIG.freq_count / 2;
     primaryBandCount = FHSSrandomiseFHSSsequenceBuild(
         SEED, FHSSconfig, FHSSsequence);
 
@@ -301,6 +328,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_fhss_no_exclusions_preserves_legacy_sequence);
     RUN_TEST(test_fhss_build_ignores_band_selection);
     RUN_TEST(test_fhss_no_exclusions_preserves_legacy_gemini_pairing);
+    RUN_TEST(test_br915_channels_fit_allowed_bands);
     RUN_TEST(test_fhss_build_excludes_channels_without_overflow);
     RUN_TEST(test_br915_gemini_frequencies_exclude_keep_out_zone);
     UNITY_END();
