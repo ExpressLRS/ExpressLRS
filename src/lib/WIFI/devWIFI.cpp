@@ -119,6 +119,21 @@ void stopRadioForWifi()
 #endif
 }
 
+// Save config changes made from the web UI
+static void commitConfig()
+{
+#if defined(TARGET_RX)
+  // While the radio is running the main loop saves config changes itself
+  // (dropping the connection first), so leave the commit to it rather than
+  // committing the same change from the web task, possibly on another core.
+  if (connectionState < NO_CONFIG_SAVE_STATES)
+  {
+    return;
+  }
+#endif
+  config.Commit();
+}
+
 void setWifiUpdateMode()
 {
   InBindingMode = false;
@@ -241,6 +256,8 @@ static void HandleReboot(AsyncWebServerRequest *request)
 
 static void HandleReset(AsyncWebServerRequest *request)
 {
+  // Resetting reboots anyway, so stop the radio to keep the main loop from also saving config
+  stopRadioForWifi();
   if (request->hasArg("hardware")) {
     LittleFS.remove("/hardware.json");
   }
@@ -663,7 +680,7 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
       config.SetButtonActions(button, &action);
     }
   }
-  config.Commit();
+  commitConfig();
   request->send(200, "text/plain", "Import/update complete");
 }
 
@@ -720,7 +737,7 @@ static void ImportConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
         if (modelJson["power"]["boost-channel"].is<JsonVariant>()) config.SetBoostChannel(modelJson["power"]["boost-channel"]);
       }
       // have to commit after each model is updated
-      config.Commit();
+      commitConfig();
     }
   }
 
@@ -752,7 +769,7 @@ static void JsonUidToConfig(JsonVariant &json)
   if (memcmp(newUid, config.GetUID(), UID_LEN) != 0)
   {
     config.SetUID(newUid);
-    config.Commit();
+    commitConfig();
     // Also copy it to the global UID in case the page is reloaded
     memcpy(UID, newUid, UID_LEN);
   }
@@ -795,7 +812,7 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
     config.SetPwmChannelRaw(channel, pwmChannel.raw);
   }
 
-  config.Commit();
+  commitConfig();
   request->send(200, "text/plain", "Configuration updated");
 }
 #endif
