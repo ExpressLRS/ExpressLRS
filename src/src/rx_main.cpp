@@ -829,10 +829,6 @@ void LostConnection(bool resumeRx)
     LPF_OffsetDx.init(0);
     alreadyTLMresp = false;
     OtaResetChannelDataComplete();
-    for (uint32_t& ch : ChannelData)
-    {
-        ch = CRSF_CHANNEL_VALUE_UNSET;
-    }
 
     if (!InBindingMode)
     {
