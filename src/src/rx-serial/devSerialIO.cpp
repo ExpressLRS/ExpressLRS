@@ -209,11 +209,6 @@ static int sendRCData(devserial_ctx_t *ctx, bool send, uint32_t *localChannelDat
     ctx->frameAvailable = false;
     interrupts();
 
-    if (*(ctx->io) == nullptr)
-    {
-        return NO_SERIALIO_INTERVAL;
-    }
-
     if (send)
     {
         sendChannels = sendChannels && confirmFrameAvailable(ctx);
@@ -222,16 +217,24 @@ static int sendRCData(devserial_ctx_t *ctx, bool send, uint32_t *localChannelDat
     return DURATION_NEVER;
 }
 
+static void sendImmediateRC(devserial_ctx_t *ctx, uint32_t *localChannelData)
+{
+    if (*(ctx->io) == nullptr)
+    {
+        return;
+    }
+    const bool sendChannels = (*(ctx->io))->sendImmediateRC() && connectionState != serialUpdate;
+    sendRCData(ctx, sendChannels, localChannelData);
+}
+
 void sendImmediateRC()
 {
     WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
     copyChannelData(localChannelData);
 
-    bool sendChannels = (*serial0.io)->sendImmediateRC() && connectionState != serialUpdate;
-    sendRCData(&serial0, sendChannels, localChannelData);
+    sendImmediateRC(&serial0, localChannelData);
 #if defined(PLATFORM_ESP32)
-    sendChannels = (*serial1.io)->sendImmediateRC() && connectionState != serialUpdate;
-    sendRCData(&serial1, sendChannels, localChannelData);
+    sendImmediateRC(&serial1, localChannelData);
 #endif
 }
 
@@ -252,21 +255,28 @@ void handleSerialIO()
 #endif
 }
 
-static int timeout0()
+static int timeout(devserial_ctx_t *ctx)
 {
+    if (*(ctx->io) == nullptr)
+    {
+        return NO_SERIALIO_INTERVAL;
+    }
+
     WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
     copyChannelData(localChannelData);
-    const bool sendChannels = !(*serial0.io)->sendImmediateRC() && connectionState != serialUpdate;
-    return sendRCData(&serial0, sendChannels, localChannelData);
+    const bool sendChannels = !(*(ctx->io))->sendImmediateRC() && connectionState != serialUpdate;
+    return sendRCData(ctx, sendChannels, localChannelData);
+}
+
+static int timeout0()
+{
+    return timeout(&serial0);
 }
 
 #if defined(PLATFORM_ESP32)
 static int timeout1()
 {
-    WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
-    copyChannelData(localChannelData);
-    const bool sendChannels = !(*serial1.io)->sendImmediateRC() && connectionState != serialUpdate;
-    return sendRCData(&serial1, sendChannels, localChannelData);
+    return timeout(&serial1);
 }
 #endif
 
