@@ -16,11 +16,16 @@ constexpr auto SUMD_CALLBACK_INTERVAL_MS = 10;
 uint32_t SerialSUMD::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData)
 {
     const bool effectivelyFailsafed = failsafe || !connectionHasModelMatch || !teamraceHasModelMatch;
-    if (frameMissed || (effectivelyFailsafed && config.GetFailsafeMode() == FAILSAFE_NO_PULSES))
+    if (effectivelyFailsafed)
     {
-        return SUMD_CALLBACK_INTERVAL_MS;
+        // No new frames arrive while failsafed, so keep sending on the SUMD
+        // cadence (with the failsafe flag set unless holding last position)
+        if (config.GetFailsafeMode() == FAILSAFE_NO_PULSES)
+        {
+            return SUMD_CALLBACK_INTERVAL_MS;
+        }
     }
-    if (!frameAvailable)
+    else if (frameMissed || !frameAvailable)
     {
         return DURATION_IMMEDIATELY;
     }
