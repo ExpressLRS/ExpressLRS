@@ -136,7 +136,8 @@ static void servoWrite(uint8_t ch, uint16_t us)
         pwmChannelValues[ch] = us;
         if (chMode == somOnOff)
         {
-            digitalWrite(servoPins[ch], (us > 1500) != (outputDrive(ch) == odInverted));
+            const bool on = us > 1500;
+            digitalWrite(servoPins[ch], outputDrive(ch) == odInverted ? !on : on);
         }
         else if (chMode == som10KHzDuty)
         {
