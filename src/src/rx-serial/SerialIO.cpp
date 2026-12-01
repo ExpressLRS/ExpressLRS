@@ -18,7 +18,8 @@ void SerialIO::sendQueuedData(uint32_t maxBytesToSend)
 {
     uint32_t bytesWritten = 0;
 
-    while (_fifo.size() && _fifo.peek() <= _fifo.size() && _fifo.peek() <= maxBytesToSend - bytesWritten)
+    // Each packet is a length byte followed by that many bytes, so only send whole packets
+    while (_fifo.size() && _fifo.peek() < _fifo.size() && _fifo.peek() <= maxBytesToSend - bytesWritten)
     {
         _fifo.lock();
         const uint8_t OutPktLen = _fifo.pop();
