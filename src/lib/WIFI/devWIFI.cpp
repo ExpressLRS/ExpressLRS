@@ -100,10 +100,12 @@ static uint32_t totalSize;
 
 static const char VERSION[] = {LATEST_VERSION, 0};
 
-#if defined(TARGET_RX)
-// Stop the radio and enter the wifiUpdate state, which also starts WiFi
-static void stopRadio()
+// Stop the radio and enter the wifiUpdate state, which also starts WiFi. Anything
+// that uses the radio from a web handler must call this first, as on an RX the link
+// may still be running. On a TX the radio is always stopped before WiFi starts.
+void stopRadioForWifi()
 {
+#if defined(TARGET_RX)
   if (connectionState < FAILURE_STATES && connectionState != wifiUpdate) {
     hwTimer::stop();
 #if defined(PLATFORM_ESP32)
@@ -114,15 +116,15 @@ static void stopRadio()
     DBGLN("Stopping Radio");
     Radio.End();
   }
-}
 #endif
+}
 
 void setWifiUpdateMode()
 {
   InBindingMode = false;
 #if defined(TARGET_RX)
   // The radio is stopped so the RX cannot connect and fly with WiFi on
-  stopRadio();
+  stopRadioForWifi();
 #else
   setConnectionState(wifiUpdate);
 #endif
@@ -962,9 +964,7 @@ static void WebUploadDataHandler(AsyncWebServerRequest *request, const String& f
     #if defined(TARGET_TX) && defined(PLATFORM_ESP32)
       WifiJoystick::StopJoystickService();
     #endif
-#if defined(TARGET_RX)
-    stopRadio();
-#endif
+    stopRadioForWifi();
 
     size_t filesize = request->header("X-FileSize").toInt();
     DBGLN("Update: '%s' size %u", filename.c_str(), filesize);
@@ -1106,6 +1106,7 @@ static void HandleContinuousWave(AsyncWebServerRequest *request) {
     response->addHeader("Connection", "close");
     request->send(response);
 
+    stopRadioForWifi();
     Radio.TXdoneCallback = [](){};
 #if defined(RADIO_SX127X)
     Radio.Begin();
