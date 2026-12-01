@@ -206,7 +206,7 @@ static uint8_t debugRcvrLinkstatsFhssIdx;
 
 bool BindingModeRequest = false;
 
-extern void setWifiUpdateMode();
+extern void setWifiUpdateModeLinkActive();
 void reconfigureSerial();
 
 uint8_t getLq()
@@ -1248,7 +1248,7 @@ void DataUlReceiveComplete()
         // The MSP packet needs to be ACKed so the TX doesn't
         // keep sending it, so defer the switch to wifi
         deferExecutionMillis(500, []() {
-            setWifiUpdateMode();
+            setWifiUpdateModeLinkActive();
         });
         break;
     case MSP_ELRS_MAVLINK_TLM: // 0xFD

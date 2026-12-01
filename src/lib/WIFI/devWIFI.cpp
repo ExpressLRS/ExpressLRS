@@ -100,16 +100,44 @@ static uint32_t totalSize;
 
 static const char VERSION[] = {LATEST_VERSION, 0};
 
+#if defined(TARGET_RX)
+// Stop the radio and enter the wifiUpdate state, which also starts WiFi
+static void stopRadio()
+{
+  if (connectionState < FAILURE_STATES && connectionState != wifiUpdate) {
+    hwTimer::stop();
+#if defined(PLATFORM_ESP32)
+    disableVTxSpi();
+#endif
+    POWERMGNT::setPower(MinPower);
+    setConnectionState(wifiUpdate);
+    DBGLN("Stopping Radio");
+    Radio.End();
+  }
+}
+#endif
+
 void setWifiUpdateMode()
 {
   InBindingMode = false;
 #if defined(TARGET_RX)
-  wifiModeActive = true;
-  devicesTriggerEvent(EVENT_CONNECTION_CHANGED);
+  // The radio is stopped so the RX cannot connect and fly with WiFi on
+  stopRadio();
 #else
   setConnectionState(wifiUpdate);
 #endif
 }
+
+#if defined(TARGET_RX)
+// Called when the TX asks for WiFi over the link (from the Lua). The radio keeps
+// running so the link can be checked and the RX configured over WiFi.
+void setWifiUpdateModeLinkActive()
+{
+  InBindingMode = false;
+  wifiModeActive = true;
+  devicesTriggerEvent(EVENT_CONNECTION_CHANGED);
+}
+#endif
 
 /** Is this an IP? */
 static boolean isIp(const String& str)
@@ -935,16 +963,7 @@ static void WebUploadDataHandler(AsyncWebServerRequest *request, const String& f
       WifiJoystick::StopJoystickService();
     #endif
 #if defined(TARGET_RX)
-    if (connectionState < FAILURE_STATES && connectionState != wifiUpdate) {
-      hwTimer::stop();
-#if defined(PLATFORM_ESP32)
-      disableVTxSpi();
-#endif
-      POWERMGNT::setPower(MinPower);
-      setConnectionState(wifiUpdate);
-      DBGLN("Stopping Radio");
-      Radio.End();
-    }
+    stopRadio();
 #endif
 
     size_t filesize = request->header("X-FileSize").toInt();
