@@ -203,14 +203,21 @@ static void copyChannelData(uint32_t *localChannelData)
 // Consume the frame flags and send the channels. Only call this from the path that
 // sends for this driver (the tock for immediate drivers, the timeout for the others),
 // so the other path cannot clear the flags before the frame is sent.
-static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData)
+// The flags are set from ISRs, so callers outside an ISR must pass lockFlags.
+static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool lockFlags)
 {
-    noInterrupts();
+    if (lockFlags)
+    {
+        noInterrupts();
+    }
     const bool missed = ctx->frameMissed;
     ctx->frameMissed = false;
     const bool available = ctx->frameAvailable;
     ctx->frameAvailable = false;
-    interrupts();
+    if (lockFlags)
+    {
+        interrupts();
+    }
 
     const bool sendChannels = available && confirmFrameAvailable(ctx);
     return (*(ctx->io))->sendRCFrame(sendChannels, missed, localChannelData);
@@ -221,6 +228,7 @@ static bool sendsImmediateRC(devserial_ctx_t *ctx)
     return *(ctx->io) != nullptr && (*(ctx->io))->sendImmediateRC();
 }
 
+// Called from the tock ISR, so must not re-enable interrupts
 void sendImmediateRC()
 {
     if (connectionState == serialUpdate)
@@ -244,12 +252,12 @@ void sendImmediateRC()
 
     if (sendSerial0)
     {
-        sendRCData(&serial0, localChannelData);
+        sendRCData(&serial0, localChannelData, false);
     }
 #if defined(PLATFORM_ESP32)
     if (sendSerial1)
     {
-        sendRCData(&serial1, localChannelData);
+        sendRCData(&serial1, localChannelData, false);
     }
 #endif
 }
@@ -286,7 +294,7 @@ static int timeout(devserial_ctx_t *ctx)
 
     WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
     copyChannelData(localChannelData);
-    return sendRCData(ctx, localChannelData);
+    return sendRCData(ctx, localChannelData, true);
 }
 
 static int timeout0()
