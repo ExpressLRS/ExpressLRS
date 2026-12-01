@@ -200,41 +200,57 @@ static void copyChannelData(uint32_t *localChannelData)
     }
 }
 
-static int sendRCData(devserial_ctx_t *ctx, bool send, uint32_t *localChannelData)
+// Consume the frame flags and send the channels. Only call this from the path that
+// sends for this driver (the tock for immediate drivers, the timeout for the others),
+// so the other path cannot clear the flags before the frame is sent.
+static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData)
 {
     noInterrupts();
-    bool missed = ctx->frameMissed;
+    const bool missed = ctx->frameMissed;
     ctx->frameMissed = false;
-    bool sendChannels = ctx->frameAvailable;
+    const bool available = ctx->frameAvailable;
     ctx->frameAvailable = false;
     interrupts();
 
-    if (send)
-    {
-        sendChannels = sendChannels && confirmFrameAvailable(ctx);
-        return (*(ctx->io))->sendRCFrame(sendChannels, missed, localChannelData);
-    }
-    return DURATION_NEVER;
+    const bool sendChannels = available && confirmFrameAvailable(ctx);
+    return (*(ctx->io))->sendRCFrame(sendChannels, missed, localChannelData);
 }
 
-static void sendImmediateRC(devserial_ctx_t *ctx, uint32_t *localChannelData)
+static bool sendsImmediateRC(devserial_ctx_t *ctx)
 {
-    if (*(ctx->io) == nullptr)
-    {
-        return;
-    }
-    const bool sendChannels = (*(ctx->io))->sendImmediateRC() && connectionState != serialUpdate;
-    sendRCData(ctx, sendChannels, localChannelData);
+    return *(ctx->io) != nullptr && (*(ctx->io))->sendImmediateRC();
 }
 
 void sendImmediateRC()
 {
+    if (connectionState == serialUpdate)
+    {
+        return;
+    }
+
+    const bool sendSerial0 = sendsImmediateRC(&serial0);
+#if defined(PLATFORM_ESP32)
+    const bool sendSerial1 = sendsImmediateRC(&serial1);
+#else
+    constexpr bool sendSerial1 = false;
+#endif
+    if (!sendSerial0 && !sendSerial1)
+    {
+        return;
+    }
+
     WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
     copyChannelData(localChannelData);
 
-    sendImmediateRC(&serial0, localChannelData);
+    if (sendSerial0)
+    {
+        sendRCData(&serial0, localChannelData);
+    }
 #if defined(PLATFORM_ESP32)
-    sendImmediateRC(&serial1, localChannelData);
+    if (sendSerial1)
+    {
+        sendRCData(&serial1, localChannelData);
+    }
 #endif
 }
 
@@ -262,10 +278,15 @@ static int timeout(devserial_ctx_t *ctx)
         return NO_SERIALIO_INTERVAL;
     }
 
+    // stop callbacks when serial driver wants immediate sends or when doing serial update
+    if ((*(ctx->io))->sendImmediateRC() || connectionState == serialUpdate)
+    {
+        return DURATION_NEVER;
+    }
+
     WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
     copyChannelData(localChannelData);
-    const bool sendChannels = !(*(ctx->io))->sendImmediateRC() && connectionState != serialUpdate;
-    return sendRCData(ctx, sendChannels, localChannelData);
+    return sendRCData(ctx, localChannelData);
 }
 
 static int timeout0()
