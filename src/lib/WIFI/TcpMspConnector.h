@@ -3,10 +3,10 @@
 
 #if defined(PLATFORM_ESP8266)
 #include "ESPAsyncTCP.h"
-#include "FIFO.h"
 #else
 #include "AsyncTCP.h"
 #endif
+#include "FIFO.h"
 #include <AsyncWebSocket.h>
 #include "CRSFConnector.h"
 #include "crsf2msp.h"
@@ -30,9 +30,12 @@ private:
     CROSSFIRE2MSP *crsf2msp = nullptr;;
     MSP2CROSSFIRE *msp2crsf = nullptr;;
     // BF Configurator can overlap 250ms live-poll MSP requests; pace them to FC responses.
+    // Requests that arrive while one is in flight wait here, so a burst of requests
+    // is not lost. Requests are small, so this holds several (or one maximum size one).
+    static constexpr uint16_t MSP_PENDING_QUEUE_BYTES = 768;
     uint32_t mspRequestStart = 0;
-    uint16_t mspPendingLen = 0;
     bool mspRequestInFlight = false;
+    FIFO<MSP_PENDING_QUEUE_BYTES> mspPendingQueue;
     uint8_t mspPendingFrame[MSP_FRAME_MAX_LEN] {};
 #if defined(PLATFORM_ESP8266)
     // ESPAsyncWebServer queues WS messages with heap allocations. ESP8285 fragments fast

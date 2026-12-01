@@ -96,7 +96,9 @@ void TcpMspConnector::initConnection()
     {
         crsf2msp->reset();
     }
-    mspPendingLen = 0;
+    mspPendingQueue.lock();
+    mspPendingQueue.flush();
+    mspPendingQueue.unlock();
     mspRequestInFlight = false;
 
     // Only one connection total can be open, close all existing connections
@@ -173,7 +175,10 @@ void TcpMspConnector::flushWS()
 {
     if (mspRequestInFlight && millis() - mspRequestStart > 1200)
     {
-        mspPendingLen = 0;
+        // The FC is not responding, so the queued requests are stale too
+        mspPendingQueue.lock();
+        mspPendingQueue.flush();
+        mspPendingQueue.unlock();
         mspRequestInFlight = false;
     }
     processQueuedInput();
@@ -221,8 +226,14 @@ void TcpMspConnector::handleInput(const uint8_t *data, const size_t len)
     }
     if (mspRequestInFlight)
     {
-        memcpy(mspPendingFrame, data, len);
-        mspPendingLen = len;
+        // Queue the request until the response arrives, dropping it if the queue is full
+        mspPendingQueue.lock();
+        if (mspPendingQueue.available(len + sizeof(uint16_t)))
+        {
+            mspPendingQueue.pushSize(len);
+            mspPendingQueue.pushBytes(data, len);
+        }
+        mspPendingQueue.unlock();
         return;
     }
     mspRequestInFlight = true;
@@ -232,13 +243,18 @@ void TcpMspConnector::handleInput(const uint8_t *data, const size_t len)
 
 void TcpMspConnector::processQueuedInput()
 {
-    if (mspRequestInFlight || mspPendingLen == 0)
+    if (mspRequestInFlight)
     {
         return;
     }
-    const uint16_t len = mspPendingLen;
-    mspPendingLen = 0;
-    handleInput(mspPendingFrame, len);
+    mspPendingQueue.lock();
+    const uint16_t len = mspPendingQueue.popSize();
+    mspPendingQueue.popBytes(mspPendingFrame, len);
+    mspPendingQueue.unlock();
+    if (len != 0)
+    {
+        handleInput(mspPendingFrame, len);
+    }
 }
 
 void TcpMspConnector::processData(AsyncClient *client, void *data, const size_t len)
