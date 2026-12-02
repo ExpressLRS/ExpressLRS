@@ -734,6 +734,13 @@ const HARDWARE_SCHEMA = [
                 desc: 'If the fan is controlled by PWM'
             },
             {
+                id: 'misc_fan_pwm_freq',
+                label: 'Fan PWM frequency',
+                type: 'uint',
+                size: 5,
+                desc: 'PWM frequency in Hz (default 25000 for 4-wire fans). Use 200-1000 for 2/3-wire fans that have their supply switched by the PWM pin'
+            },
+            {
                 id: 'misc_fan_speeds',
                 label: 'Fan PWM output values',
                 type: 'array',
@@ -782,6 +789,14 @@ const HARDWARE_SCHEMA = [
                 desc: 'Comma-separated list of pins used for PWM (and other I/O features)'
             },
             {
+                id: 'pwm_output_drive',
+                label: 'PWM output drive',
+                type: 'array',
+                size: 40,
+                icon: 'pwm',
+                desc: 'Comma-separated list with one value per PWM pin, in the same order, for how the pin drives its output. 0 = directly. 1 = through a low-side N-channel MOSFET: servo and DShot signals are inverted, 10kHz duty and On/Off are not. 2 = inverted in every mode, the pin is held high while the output is off.'
+            },
+            {
                 id: 'pwm_failsafe',
                 label: 'PWM failsafe defaults',
                 type: 'array',
@@ -795,7 +810,7 @@ const HARDWARE_SCHEMA = [
                 type: 'checkbox',
                 icon: null,
                 desc: 'Enable this when the PWM pins are behind output-only buffers such as Schmitt triggers. Input or bidirectional functions like Serial and I2C will be disabled on PWM pins.'
-            },
+            }
         ]
     },
 
