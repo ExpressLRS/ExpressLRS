@@ -146,8 +146,9 @@ void setWifiUpdateMode()
 }
 
 #if defined(TARGET_RX)
-// Called when the TX asks for WiFi over the link (from the Lua). The radio keeps
-// running so the link can be checked and the RX configured over WiFi.
+// Called when WiFi is requested by the TX over the link (from the Lua) or by holding
+// the button. The radio keeps running so the link can be checked and the RX
+// configured over WiFi.
 void setWifiUpdateModeLinkActive()
 {
   InBindingMode = false;
@@ -1160,7 +1161,12 @@ static bool initialize()
   WiFi.forceSleepBegin();
   #endif
   registerButtonFunction(ACTION_START_WIFI, [](){
+#if defined(TARGET_RX)
+    // Holding the button is a deliberate request, like the Lua, so keep the radio running
+    setWifiUpdateModeLinkActive();
+#else
     setWifiUpdateMode();
+#endif
   });
   return true;
 }
