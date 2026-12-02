@@ -12,10 +12,6 @@
 
 #define RX_HAS_SERIAL1 (GPIO_PIN_SERIAL1_TX != UNDEF_PIN || OPT_HAS_SERVO_OUTPUT)
 
-extern void reconfigureSerial();
-#if defined(PLATFORM_ESP32)
-extern void reconfigureSerial1();
-#endif
 extern bool BindingModeRequest;
 
 extern RXEndpoint crsfReceiver;
@@ -410,7 +406,7 @@ static void luaparamMappingChannelIn(propertiesCommon *item, uint8_t arg)
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
 }
 
-static void configureSerialPin(uint8_t sibling, uint8_t oldMode, uint8_t newMode)
+static void configureSerialPin(uint8_t sibling, uint8_t newMode)
 {
   for (int ch=0 ; ch<GPIO_PIN_PWM_OUTPUTS_COUNT ; ch++)
   {
@@ -435,13 +431,6 @@ static void configureSerialPin(uint8_t sibling, uint8_t oldMode, uint8_t newMode
       break;
     }
   }
-
-  if (oldMode != newMode)
-  {
-    deferExecutionMillis(100, [](){
-      reconfigureSerial();
-    });
-  }
 }
 
 static void luaparamMappingOutputMode(propertiesCommon *item, uint8_t arg)
@@ -450,17 +439,16 @@ static void luaparamMappingOutputMode(propertiesCommon *item, uint8_t arg)
   const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
   rx_config_pwm_t newPwmCh;
   newPwmCh.raw = config.GetPwmChannel(ch)->raw;
-  uint8_t oldMode = newPwmCh.val.mode;
   newPwmCh.val.mode = sanitizePwmMode(arg);
 
   // Check if pin == 1/3 and do other pin adjustment accordingly
   if (GPIO_PIN_PWM_OUTPUTS[ch] == 1)
   {
-    configureSerialPin(3, oldMode, newPwmCh.val.mode);
+    configureSerialPin(3, newPwmCh.val.mode);
   }
   else if (GPIO_PIN_PWM_OUTPUTS[ch] == 3)
   {
-    configureSerialPin(1, oldMode, newPwmCh.val.mode);
+    configureSerialPin(1, newPwmCh.val.mode);
   }
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
 }
@@ -519,11 +507,6 @@ void RXEndpoint::registerParameters()
 {
   registerParameter(&luaSerialProtocol, [](propertiesCommon* item, uint8_t arg){
     config.SetSerialProtocol((eSerialProtocol)arg);
-    if (config.IsModified()) {
-      deferExecutionMillis(100, [](){
-        reconfigureSerial();
-      });
-    }
   });
 
 #if defined(PLATFORM_ESP32)
@@ -531,11 +514,6 @@ void RXEndpoint::registerParameters()
   {
     registerParameter(&luaSerial1Protocol, [](propertiesCommon* item, uint8_t arg){
       config.SetSerial1Protocol((eSerial1Protocol)arg);
-      if (config.IsModified()) {
-        deferExecutionMillis(100, [](){
-          reconfigureSerial1();
-        });
-      }
     });
   }
 #endif

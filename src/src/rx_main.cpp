@@ -210,7 +210,6 @@ static uint8_t debugRcvrLinkstatsFhssIdx;
 bool BindingModeRequest = false;
 
 extern void setWifiUpdateMode();
-void reconfigureSerial();
 
 uint8_t getLq()
 {
@@ -1056,14 +1055,6 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
     else if (config.GetSerialProtocol() == PROTOCOL_MAVLINK)
     {
         config.SetSerialProtocol(PROTOCOL_CRSF);
-    }
-
-    // Check if otaProtocol has been updated.
-    if (config.IsModified())
-    {
-        deferExecutionMillis(100, [](){
-            reconfigureSerial();
-        });
     }
 
     if (isDualRadio())
