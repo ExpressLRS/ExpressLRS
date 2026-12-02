@@ -102,12 +102,15 @@ bool LR2021Driver::Begin(const uint32_t lowBandFreq, const uint32_t highBandFreq
 
     // Validate that the LR2021(s) are working.
     if (!CheckVersion(SX12XX_Radio_1))
+    {
+        hal.end();
         return false;
+    }
     if (GPIO_PIN_NSS_2 != UNDEF_PIN && !CheckVersion(SX12XX_Radio_2))
+    {
+        hal.end();
         return false;
-
-    hal.IsrCallback_1 = &LR2021Driver::IsrCallback_1;
-    hal.IsrCallback_2 = &LR2021Driver::IsrCallback_2;
+    }
 
     CHECK("LOAD_PATCH_RAM", LoadPatchRAM(SX12XX_Radio_1));
     if (GPIO_PIN_NSS_2 != UNDEF_PIN) CHECK("LOAD_PATCH_RAM", LoadPatchRAM(SX12XX_Radio_2));
@@ -151,6 +154,9 @@ bool LR2021Driver::Begin(const uint32_t lowBandFreq, const uint32_t highBandFreq
     const uint8_t calibrateFE[]{static_cast<uint8_t>((lowBandFreq / 4000000) >> 8), static_cast<uint8_t>(lowBandFreq / 4000000), static_cast<uint8_t>(((highBandFreq / 4000000) >> 8) | 0x80), static_cast<uint8_t>(highBandFreq / 4000000)};
     CHECK("LR2021_SYSTEM_CALIBRATE_FRONTEND_OC", hal.WriteCommand(LR2021_SYSTEM_CALIBRATE_FRONTEND_OC, calibrateFE, sizeof(calibrateFE), SX12XX_Radio_All, 30000));
 
+    hal.IsrCallback_1 = &LR2021Driver::IsrCallback_1;
+    hal.IsrCallback_2 = &LR2021Driver::IsrCallback_2;
+    hal.enableInterrupts();
     return true;
 }
 
@@ -239,7 +245,7 @@ void LR2021Driver::Config(const uint8_t bw, const uint8_t sf, const uint8_t cr, 
         CHECK("LR2021_RADIO_SET_RX_PATH_OC", hal.WriteCommand(LR2021_RADIO_SET_RX_PATH_OC, buf, sizeof(buf), radioNumber, 10000));
     }
 
-    WriteOutputPower(max(LR2021_POWER_MIN_HF_PA, LR2021_POWER_MIN_LF_PA), SX12XX_Radio_All);    // Force power into a good range for 900 & 2.4G
+    WriteOutputPower(max(LR2021_POWER_MIN_HF_PA, LR2021_POWER_MIN_LF_PA), radioNumber);    // Force power into a good range for 900 & 2.4G
     SetPaConfig(isSubGHz, radioNumber);
 
     pwrForceUpdate = true;              // force an update of the output power because the band may have changed, and we need to configure the power for the band.
@@ -782,6 +788,7 @@ bool ICACHE_RAM_ATTR LR2021Driver::RXnbISR(const SX12XX_Radio_Number_t radioNumb
     CHECK("CLEAR", hal.WriteCommand(LR2021_SYSTEM_CLEAR_RX_FIFO_OC, radioNumber));
     if (!RXdoneCallback(SX12XX_RX_OK))
     {
+        DecodeRssiSnr(radioNumber);
 #if defined(DEBUG_RCVR_SIGNAL_STATS)
         rxSignalStats[radioNumber == SX12XX_Radio_1 ? 0 : 1].fail_count++;
 #endif

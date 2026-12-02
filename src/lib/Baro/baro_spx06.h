@@ -1,15 +1,16 @@
 #pragma once
 
 #include "baro_base.h"
-#include "baro_spl06_regs.h"
+#include "baro_spx06_regs.h"
 
-class SPL06 : public BaroI2CBase
+class SPX06 : public BaroI2CBase
 {
 public:
-    SPL06() : BaroI2CBase(), m_calib{0} {}
+    SPX06() : BaroI2CBase(), m_calib{0} {}
 
     // Detect if chip is present
     static bool detect();
+    static bool isSPA06() { return m_chipId == SPX06_CHIP_ID_SPA06; }
 
     // BaroBase methods
     void initialize();
@@ -28,6 +29,7 @@ protected:
     uint8_t oversampleToRegVal(const uint8_t oversamples) const;
     int32_t oversampleToScaleFactor(const uint8_t oversamples) const;
     float m_temperatureLast; // last uncompensated temperature value
+    static uint8_t m_chipId; // set by detect()
 
     struct tagCalibrationData
     {
@@ -40,6 +42,8 @@ protected:
         int16_t c20;
         int16_t c21;
         int16_t c30;
+        int16_t c31; // SPA06 only, 0 on SPL06
+        int16_t c40; // SPA06 only, 0 on SPL06
     } m_calib; // calibration data, if initialized
 
 };

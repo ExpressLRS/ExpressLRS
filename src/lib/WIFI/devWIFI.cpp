@@ -16,7 +16,7 @@
 #include <soc/uart_pins.h>
 #else
 #include <ESP8266WiFi.h>
-#include <ESP8266mDNS.h>
+#include "MiniMDNS.h"
 #define wifi_mode_t WiFiMode_t
 #endif
 #include <DNSServer.h>
@@ -84,6 +84,9 @@ static bool scanComplete = false;
 
 static AsyncWebServer server(80);
 static bool servicesStarted = false;
+#if defined(PLATFORM_ESP8266)
+static MiniMDNS *mdns = nullptr;
+#endif
 static constexpr uint32_t STALE_WIFI_SCAN = 20000;
 static uint32_t lastScanTimeMS = 0;
 
@@ -161,14 +164,7 @@ static void WebUpdateHandleRoot(AsyncWebServerRequest *request)
     return;
   }
   force_update = request->hasArg("force");
-  if (connectionState == hardwareUndefined)
-  {
-    request->redirect("/index.html#hardware");
-  }
-  else
-  {
-    request->redirect("/index.html");
-  }
+  request->redirect("/index.html");
 }
 
 static void putFile(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total)
@@ -367,11 +363,79 @@ static void SampleVoltageSources(AsyncWebServerRequest *request, JsonVariant &js
 }
 #endif
 
+#if defined(TARGET_RX)
+static void GetGpsStatus(AsyncWebServerRequest *request)
+{
+  auto *response = new AsyncJsonResponse();
+  const auto json = response->getRoot();
+
+  gps_telemetry_t gps;
+  if (!getGpsTelemetry(gps))
+  {
+    // No GPS driver is running (the serial protocol was changed without a reboot, say)
+    json["present"] = false;
+  }
+  else
+  {
+    json["present"] = true;
+    json["state"] = gps.state;
+    json["baud"] = gps.baud;
+    json["can_configure"] = gps.canConfigure;
+    json["protocol"] = gps.protocol;
+    json["ubx_configured"] = gps.ubxConfigured;
+    json["used_valset"] = gps.usedValset;
+    json["nav_interval_ms"] = gps.navIntervalMs;
+    json["update_interval_ms"] = gps.updateIntervalMs;
+    json["satellites"] = gps.satellites;
+    json["fix_type"] = gps.fixType;
+    json["fix_valid"] = gps.fixValid;
+    json["lat"] = gps.lat;
+    json["lon"] = gps.lon;
+    json["alt_cm"] = gps.altCm;
+    json["speed_kmh100"] = gps.speedKmh100;
+    json["heading100"] = gps.heading100;
+    json["time_valid"] = gps.timeValid;
+    json["year"] = gps.year;
+    json["month"] = gps.month;
+    json["day"] = gps.day;
+    json["hour"] = gps.hour;
+    json["minute"] = gps.minute;
+    json["second"] = gps.second;
+    json["age_ms"] = gps.ageMs;
+  }
+
+  response->setLength();
+  request->send(response);
+}
+#endif
+
 static void GetConfiguration(AsyncWebServerRequest *request)
 {
   const bool exportMode = request->hasArg("export");
   auto *response = new AsyncJsonResponse();
   const auto json = response->getRoot();
+
+  if (!exportMode && connectionState >= FAILURE_STATES)
+  {
+    json["config"]["uid"].to<JsonArray>();
+    const auto settings = json["settings"].to<JsonObject>();
+    settings["product_name"] = product_name;
+    settings["lua_name"] = device_name;
+    settings["target"] = &target_name[4];
+    settings["version"] = VERSION;
+    settings["git-commit"] = commit;
+    settings["radio_failed"] = connectionState == radioFailed;
+    settings["hardware_undefined"] = connectionState == hardwareUndefined;
+#if defined(TARGET_TX)
+    settings["module-type"] = "TX";
+#endif
+#if defined(TARGET_RX)
+    settings["module-type"] = "RX";
+#endif
+    response->setLength();
+    request->send(response);
+    return;
+  }
 
   if (!exportMode)
   {
@@ -491,12 +555,18 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     {
         settings["has_serial_pins"] = true;
     }
+    settings["has_gps"] = config.GetSerialProtocol() == PROTOCOL_GPS
+    #if defined(PLATFORM_ESP32)
+        || config.GetSerial1Protocol() == PROTOCOL_SERIAL1_GPS
+    #endif
+        ;
     #endif
     settings["product_name"] = product_name;
     settings["lua_name"] = device_name;
     settings["uidtype"] = GetConfigUidType(json);
     settings["ssid"] = station_ssid;
     settings["mode"] = wifiMode == WIFI_STA ? "STA" : "AP";
+    settings["radio_failed"] = connectionState == radioFailed;
     settings["wifi_dbm"] = wifi_GetClientRssi();
     settings["custom_hardware"] = hardware_flag(HARDWARE_customised);
     settings["target"] = &target_name[4];
@@ -509,6 +579,8 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["module-type"] = "RX";
     settings["voltage_source_count"] = getDefinedVoltageSourceCount();
 #endif
+    if (connectionState != radioFailed)
+    {
 #if defined(RADIO_SX127X)
     settings["radio-type"] = "SX127X";
     settings["has_low_band"] = true;
@@ -532,6 +604,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["reg_domain_low"] = FHSSconfig->domain;
     settings["reg_domain_high"] = FHSSconfigDualBand->domain;
 #endif
+    }
   }
 
   response->setLength();
@@ -594,7 +667,11 @@ static void ImportConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
   {
     for(JsonPair kv : json["model"].as<JsonObject>())
     {
-      const uint8_t model = atoi(kv.key().c_str());
+      const int model = atoi(kv.key().c_str());
+      if (model < 0 || model >= CONFIG_TX_MODEL_CNT)
+      {
+        continue; // otherwise the settings would be applied to the current model
+      }
       const auto modelJson = kv.value().as<JsonObject>();
 
       config.SetModelId(model);
@@ -944,30 +1021,21 @@ static void WebUdpControl(AsyncWebServerRequest *request)
 static size_t firmwareOffset = 0;
 static size_t getFirmwareChunk(uint8_t *data, size_t len, size_t pos)
 {
-  uint8_t *dst;
-  uint8_t alignedBuffer[7];
-  if ((uintptr_t)data % 4 != 0)
+  // flashRead needs a 4 byte aligned flash address, destination and length
+  const size_t addr = firmwareOffset + pos;
+  if ((uintptr_t)data % 4 == 0 && addr % 4 == 0 && len >= 4)
   {
-    // If data is not aligned, read aligned byes using the local buffer and hope the next call will be aligned
-    dst = (uint8_t *)((uint32_t)alignedBuffer / 4 * 4);
-    len = 4;
-  }
-  else
-  {
-    // Otherwise just make sure len is a multiple of 4 and smaller than a sector
-    dst = data;
-    len = constrain((len / 4) * 4, 4, SPI_FLASH_SEC_SIZE);
+    len = std::min((len / 4) * 4, (size_t)SPI_FLASH_SEC_SIZE);
+    ESP.flashRead(addr, (uint32_t *)data, len);
+    return len;
   }
 
-  ESP.flashRead(firmwareOffset + pos, (uint32_t *)dst, len);
-
-  // If using local stack buffer, move the 4 bytes into the passed buffer
-  // data is known to not be aligned so it is moved byte-by-byte instead of as uint32_t*
-  if ((void *)dst != (void *)data)
-  {
-    for (unsigned b=len; b>0; --b)
-      *data++ = *dst++;
-  }
+  // Otherwise read the aligned word containing addr and copy as many of its bytes as fit into data
+  uint32_t word;
+  ESP.flashRead(addr & ~(size_t)3, &word, sizeof(word));
+  const size_t offset = addr % 4;
+  len = std::min(len, sizeof(word) - offset);
+  memcpy(data, (uint8_t *)&word + offset, len);
   return len;
 }
 
@@ -1086,11 +1154,13 @@ static void startWiFi(unsigned long now)
 
 static void startMDNS()
 {
+  #if defined(PLATFORM_ESP32)
   if (!MDNS.begin(wifi_hostname))
   {
     DBGLN("Error starting mDNS");
     return;
   }
+  #endif
 
   String options = "-DAUTO_WIFI_ON_INTERVAL=" + (firmwareOptions.wifi_auto_on_interval == -1 ? "-1" : String(firmwareOptions.wifi_auto_on_interval / 1000));
 
@@ -1111,29 +1181,23 @@ static void startMDNS()
   options += " -DRCVR_UART_BAUD=" + String(firmwareOptions.uart_baud);
   #endif
 
-  String instance = String(wifi_hostname) + "_" + WiFi.macAddress();
-  instance.replace(":", "");
   #if defined(PLATFORM_ESP8266)
-    // We have to do it differently on ESP8266 as setInstanceName has the side-effect of chainging the hostname!
-    MDNS.setInstanceName(wifi_hostname);
-    MDNSResponder::hMDNSService service = MDNS.addService(instance.c_str(), "http", "tcp", 80);
-    MDNS.addServiceTxt(service, "vendor", "elrs");
-    MDNS.addServiceTxt(service, "target", (const char *)&target_name[4]);
-    MDNS.addServiceTxt(service, "device", (const char *)device_name);
-    MDNS.addServiceTxt(service, "product", (const char *)product_name);
-    MDNS.addServiceTxt(service, "version", VERSION);
-    MDNS.addServiceTxt(service, "options", options.c_str());
-    MDNS.addServiceTxt(service, "type", "rx");
-    // If the probe result fails because there is another device on the network with the same name
-    // use our unique instance name as the hostname. A better way to do this would be to use
-    // MDNSResponder::indexDomain and change wifi_hostname as well.
-    MDNS.setHostProbeResultCallback([instance](const char* p_pcDomainName, bool p_bProbeResult) {
-      if (!p_bProbeResult) {
-        WiFi.hostname(instance);
-        MDNS.setInstanceName(instance);
-      }
-    });
+    // The responder names the service instance <hostname>_<MAC> itself
+    mdns = new MiniMDNS(wifi_hostname, 80);
+    mdns->addTxt(PSTR("vendor"), PSTR("elrs"));
+    mdns->addTxt(PSTR("target"), (const char *)&target_name[4]);
+    mdns->addTxt(PSTR("device"), device_name);
+    mdns->addTxt(PSTR("product"), product_name);
+    mdns->addTxt(PSTR("version"), VERSION);
+    mdns->addTxt(PSTR("options"), mdns->store(options.c_str()));
+  #if defined(TARGET_TX)
+    mdns->addTxt(PSTR("type"), PSTR("tx"));
   #else
+    mdns->addTxt(PSTR("type"), PSTR("rx"));
+  #endif
+  #else
+    String instance = String(wifi_hostname) + "_" + WiFi.macAddress();
+    instance.replace(":", "");
     MDNS.setInstanceName(instance);
     MDNS.addService("http", "tcp", 80);
     MDNS.addServiceTxt("http", "tcp", "vendor", "elrs");
@@ -1198,6 +1262,11 @@ static void startServices()
     #if defined(PLATFORM_ESP32)
       MDNS.end();
       startMDNS();
+    #else
+      if (mdns == nullptr)
+      {
+        startMDNS();
+      }
     #endif
     return;
   }
@@ -1229,6 +1298,9 @@ static void startServices()
   server.on("/options.json", HTTP_GET, getFile);
   server.on("/reboot", HandleReboot);
   server.on("/reset", HandleReset);
+  #if defined(TARGET_RX)
+    server.on("/gps", HTTP_GET, GetGpsStatus);
+  #endif
   #if defined(TARGET_TX) && defined(PLATFORM_ESP32)
     server.on("/udpcontrol", HTTP_POST, WebUdpControl);
   #endif
@@ -1250,6 +1322,11 @@ static void startServices()
     addLR1121Handlers(server);
   #endif
 
+  #if defined(TARGET_RX)
+    wifi2tcp.begin();
+    server.addHandler(wifi2tcp.getWSserver());
+  #endif
+
   addCaptivePortalHandlers();
 
   server.onNotFound(WebUpdateHandleNotFound);
@@ -1267,9 +1344,6 @@ static void startServices()
 
   servicesStarted = true;
   DBGLN("HTTPUpdateServer ready! Open http://%s.local in your browser", wifi_hostname);
-  #if defined(TARGET_RX)
-  wifi2tcp.begin();
-  #endif
 }
 
 static void HandleWebUpdate()
@@ -1347,9 +1421,6 @@ static void HandleWebUpdate()
       default:
         break;
     }
-    #if defined(PLATFORM_ESP8266)
-      MDNS.notifyAPChange();
-    #endif
     changeMode = WIFI_OFF;
   }
 
@@ -1365,7 +1436,10 @@ static void HandleWebUpdate()
   {
     dnsServer.processNextRequest();
     #if defined(PLATFORM_ESP8266)
-      MDNS.update();
+      if (mdns)
+      {
+        mdns->update();
+      }
     #endif
 
     #if defined(TARGET_TX) && defined(PLATFORM_ESP32)
@@ -1392,6 +1466,10 @@ static int event()
   else if (wifiStarted)
   {
     wifiStarted = false;
+    #if defined(PLATFORM_ESP8266)
+    delete mdns;
+    mdns = nullptr;
+    #endif
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     #if defined(PLATFORM_ESP8266)

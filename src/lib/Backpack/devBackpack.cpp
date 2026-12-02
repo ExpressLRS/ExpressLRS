@@ -247,7 +247,8 @@ void processPanTiltRollPacket(const uint32_t now, const mspPacket_t *packet)
     for (unsigned ch=0; ch<CRSF_NUM_CHANNELS; ++ch)
     {
         uint16_t chVal;
-        if (ch >= chStart && payloadPos < (packet->payloadSize - 1))
+        // two bytes per channel; payloadSize - 1 would wrap for an empty payload and use stale buffer contents
+        if (ch >= chStart && payloadPos + 1 < packet->payloadSize)
         {
             chVal = packet->payload[payloadPos] | (packet->payload[payloadPos+1] << 8);
             payloadPos += 2;
@@ -319,6 +320,12 @@ static void BackpackPollAuxStates()
             case HT_ON:
                 enable = true; break;
             default:
+                // the setting can be set to any value via WiFi import, treat values beyond HT_AUX8_DN as off
+                if (config.GetPTREnableChannel() > HT_AUX8_DN)
+                {
+                    enable = false;
+                    break;
+                }
                 enable = CRSF_to_BIT(ChannelData[config.GetPTREnableChannel() / 2 + 3]);
                 if (config.GetPTREnableChannel() % 2)
                     enable = !enable;
@@ -337,13 +344,14 @@ static void BackpackPollAuxStates()
     }
 
     // DVR recording enable
-    if (config.GetDvrAux() != 0)
+    // aux numbers past CRSF_NUM_CHANNELS can only come from an invalid setting (e.g. WiFi import)
+    if (config.GetDvrAux() != 0 && (config.GetDvrAux() - 1) / 2 + AUX1 <= CRSF_NUM_CHANNELS)
     {
         // DVR AUX control is on
         const uint8_t auxNumber = (config.GetDvrAux() - 1) / 2 + AUX1;
         const uint8_t auxInverted = (config.GetDvrAux() + 1) % 2;
 
-        const bool recordingState = CRSF_to_BIT(ChannelData[auxNumber]) ^ auxInverted;
+        const bool recordingState = (auxNumber == CRSF_NUM_CHANNELS ? isArmed : CRSF_to_BIT(ChannelData[auxNumber])) ^ auxInverted;
         if (recordingState != lastRecordingState)
         {
             // Channel state has changed since we last checked, so schedule a MSP send
@@ -406,23 +414,25 @@ static void sendConfigToBackpack()
 
 static bool initialize()
 {
-    if (OPT_USE_TX_BACKPACK)
+    if (!OPT_USE_TX_BACKPACK || firmwareOptions.is_airport)
     {
-        if (GPIO_PIN_BACKPACK_EN != UNDEF_PIN)
-        {
-            pinMode(GPIO_PIN_BOOT0, INPUT); // setup so we can detect pin-change for passthrough mode
-            pinMode(GPIO_PIN_BACKPACK_BOOT, OUTPUT);
-            pinMode(GPIO_PIN_BACKPACK_EN, OUTPUT);
-            // Shut down the backpack via EN pin and hold it there until the first event()
-            digitalWrite(GPIO_PIN_BACKPACK_EN, LOW);   // enable low
-            digitalWrite(GPIO_PIN_BACKPACK_BOOT, LOW); // bootloader pin high
-            delay(20);
-            // Rely on event() to boot
-        }
-        // Set all channels of PTR data to "do not override" (0xffff)
-        memset(ptrChannelData, 0xff, sizeof(ptrChannelData));
+        return false;
     }
-    return OPT_USE_TX_BACKPACK;
+
+    if (GPIO_PIN_BACKPACK_EN != UNDEF_PIN)
+    {
+        pinMode(GPIO_PIN_BOOT0, INPUT); // setup so we can detect pin-change for passthrough mode
+        pinMode(GPIO_PIN_BACKPACK_BOOT, OUTPUT);
+        pinMode(GPIO_PIN_BACKPACK_EN, OUTPUT);
+        // Shut down the backpack via EN pin and hold it there until the first event()
+        digitalWrite(GPIO_PIN_BACKPACK_EN, LOW);   // enable low
+        digitalWrite(GPIO_PIN_BACKPACK_BOOT, LOW); // bootloader pin high
+        delay(20);
+        // Rely on event() to boot
+    }
+    // Set all channels of PTR data to "do not override" (0xffff)
+    memset(ptrChannelData, 0xff, sizeof(ptrChannelData));
+    return true;
 }
 
 static int start()
