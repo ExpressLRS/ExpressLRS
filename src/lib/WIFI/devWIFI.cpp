@@ -164,14 +164,7 @@ static void WebUpdateHandleRoot(AsyncWebServerRequest *request)
     return;
   }
   force_update = request->hasArg("force");
-  if (connectionState == hardwareUndefined)
-  {
-    request->redirect("/index.html#hardware");
-  }
-  else
-  {
-    request->redirect("/index.html");
-  }
+  request->redirect("/index.html");
 }
 
 static void putFile(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total)
@@ -422,6 +415,28 @@ static void GetConfiguration(AsyncWebServerRequest *request)
   auto *response = new AsyncJsonResponse();
   const auto json = response->getRoot();
 
+  if (!exportMode && connectionState >= FAILURE_STATES)
+  {
+    json["config"]["uid"].to<JsonArray>();
+    const auto settings = json["settings"].to<JsonObject>();
+    settings["product_name"] = product_name;
+    settings["lua_name"] = device_name;
+    settings["target"] = &target_name[4];
+    settings["version"] = VERSION;
+    settings["git-commit"] = commit;
+    settings["radio_failed"] = connectionState == radioFailed;
+    settings["hardware_undefined"] = connectionState == hardwareUndefined;
+#if defined(TARGET_TX)
+    settings["module-type"] = "TX";
+#endif
+#if defined(TARGET_RX)
+    settings["module-type"] = "RX";
+#endif
+    response->setLength();
+    request->send(response);
+    return;
+  }
+
   if (!exportMode)
   {
     JsonDocument options;
@@ -551,6 +566,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["uidtype"] = GetConfigUidType(json);
     settings["ssid"] = station_ssid;
     settings["mode"] = wifiMode == WIFI_STA ? "STA" : "AP";
+    settings["radio_failed"] = connectionState == radioFailed;
     settings["wifi_dbm"] = wifi_GetClientRssi();
     settings["custom_hardware"] = hardware_flag(HARDWARE_customised);
     settings["target"] = &target_name[4];
@@ -563,6 +579,8 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["module-type"] = "RX";
     settings["voltage_source_count"] = getDefinedVoltageSourceCount();
 #endif
+    if (connectionState != radioFailed)
+    {
 #if defined(RADIO_SX127X)
     settings["radio-type"] = "SX127X";
     settings["has_low_band"] = true;
@@ -586,6 +604,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["reg_domain_low"] = FHSSconfig->domain;
     settings["reg_domain_high"] = FHSSconfigDualBand->domain;
 #endif
+    }
   }
 
   response->setLength();
@@ -648,7 +667,11 @@ static void ImportConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
   {
     for(JsonPair kv : json["model"].as<JsonObject>())
     {
-      const uint8_t model = atoi(kv.key().c_str());
+      const int model = atoi(kv.key().c_str());
+      if (model < 0 || model >= CONFIG_TX_MODEL_CNT)
+      {
+        continue; // otherwise the settings would be applied to the current model
+      }
       const auto modelJson = kv.value().as<JsonObject>();
 
       config.SetModelId(model);
@@ -817,7 +840,7 @@ static void WebUpdateSetHome(AsyncWebServerRequest *request)
   if (request->hasArg("save")) {
     strlcpy(firmwareOptions.home_wifi_ssid, ssid.c_str(), sizeof(firmwareOptions.home_wifi_ssid));
     strlcpy(firmwareOptions.home_wifi_password, password.c_str(), sizeof(firmwareOptions.home_wifi_password));
-    firmwareOptions.wifi_auto_on_interval = (onInterval.isEmpty() ? -1 : onInterval.toInt()) * 1000;
+    firmwareOptions.wifi_auto_on_interval = (onInterval.isEmpty() || onInterval.toInt() < 0) ? -1 : onInterval.toInt() * 1000;
     saveOptions();
   }
   WebUpdateConnect(request);
@@ -829,7 +852,7 @@ static void WebUpdateForget(AsyncWebServerRequest *request)
   String onInterval = request->arg("wifi-on-interval");
   firmwareOptions.home_wifi_ssid[0] = 0;
   firmwareOptions.home_wifi_password[0] = 0;
-  firmwareOptions.wifi_auto_on_interval = (onInterval.isEmpty() ? -1 : onInterval.toInt()) * 1000;
+  firmwareOptions.wifi_auto_on_interval = (onInterval.isEmpty() || onInterval.toInt() < 0) ? -1 : onInterval.toInt() * 1000;
   saveOptions();
   station_ssid[0] = 0;
   station_password[0] = 0;
@@ -998,30 +1021,21 @@ static void WebUdpControl(AsyncWebServerRequest *request)
 static size_t firmwareOffset = 0;
 static size_t getFirmwareChunk(uint8_t *data, size_t len, size_t pos)
 {
-  uint8_t *dst;
-  uint8_t alignedBuffer[7];
-  if ((uintptr_t)data % 4 != 0)
+  // flashRead needs a 4 byte aligned flash address, destination and length
+  const size_t addr = firmwareOffset + pos;
+  if ((uintptr_t)data % 4 == 0 && addr % 4 == 0 && len >= 4)
   {
-    // If data is not aligned, read aligned byes using the local buffer and hope the next call will be aligned
-    dst = (uint8_t *)((uint32_t)alignedBuffer / 4 * 4);
-    len = 4;
-  }
-  else
-  {
-    // Otherwise just make sure len is a multiple of 4 and smaller than a sector
-    dst = data;
-    len = constrain((len / 4) * 4, 4, SPI_FLASH_SEC_SIZE);
+    len = std::min((len / 4) * 4, (size_t)SPI_FLASH_SEC_SIZE);
+    ESP.flashRead(addr, (uint32_t *)data, len);
+    return len;
   }
 
-  ESP.flashRead(firmwareOffset + pos, (uint32_t *)dst, len);
-
-  // If using local stack buffer, move the 4 bytes into the passed buffer
-  // data is known to not be aligned so it is moved byte-by-byte instead of as uint32_t*
-  if ((void *)dst != (void *)data)
-  {
-    for (unsigned b=len; b>0; --b)
-      *data++ = *dst++;
-  }
+  // Otherwise read the aligned word containing addr and copy as many of its bytes as fit into data
+  uint32_t word;
+  ESP.flashRead(addr & ~(size_t)3, &word, sizeof(word));
+  const size_t offset = addr % 4;
+  len = std::min(len, sizeof(word) - offset);
+  memcpy(data, (uint8_t *)&word + offset, len);
   return len;
 }
 
