@@ -1255,8 +1255,8 @@ void DataUlReceiveComplete()
         });
         break;
     case MSP_ELRS_MAVLINK_TLM: // 0xFD
-        // raw mavlink data
-        if (!firmwareOptions.is_airport && serialMavlink != nullptr)
+        // raw mavlink data, [1] is the byte count
+        if (!firmwareOptions.is_airport && serialMavlink != nullptr && crsfFrameFitsBuffer(DataUlBuffer, sizeof(DataUlBuffer)))
         {
             serialMavlink->forwardMessage(DataUlBuffer);
         }
@@ -1264,7 +1264,11 @@ void DataUlReceiveComplete()
     default:
         //handle received CRSF package
         const auto receivedHeader = (crsf_header_t *) DataUlBuffer;
-        crsfRouter.processMessage(&otaConnector, receivedHeader);
+        // the frame size comes off the air, the frame must at least have a type and crc and fit the buffer
+        if (receivedHeader->frame_size >= 2 && crsfFrameFitsBuffer(DataUlBuffer, sizeof(DataUlBuffer)))
+        {
+            crsfRouter.processMessage(&otaConnector, receivedHeader);
+        }
 
     }
 
