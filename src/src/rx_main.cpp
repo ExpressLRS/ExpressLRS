@@ -129,6 +129,9 @@ uint32_t serialBaud;
 #endif
 
 SerialIO *serialIO = nullptr;
+// serialIO when it is a SerialMavlink, else nullptr. The TX can switch the protocol to MAVLink on a
+// receiver with no serial port (serialIO is then a SerialNOOP), so casting serialIO is not safe
+static SerialMavlink *serialMavlink = nullptr;
 
 #define SERIAL_PROTOCOL_RX Serial
 #define SERIAL1_PROTOCOL_RX Serial1
@@ -1257,16 +1260,20 @@ void DataUlReceiveComplete()
         });
         break;
     case MSP_ELRS_MAVLINK_TLM: // 0xFD
-        // raw mavlink data
-        if (isMavlinkProtocol(config.GetSerialProtocol()))
+        // raw mavlink data, [1] is the byte count
+        if (!firmwareOptions.is_airport && serialMavlink != nullptr && crsfFrameFitsBuffer(DataUlBuffer, sizeof(DataUlBuffer)))
         {
-            ((SerialMavlink *)serialIO)->forwardMessage(DataUlBuffer);
+            serialMavlink->forwardMessage(DataUlBuffer);
         }
         break;
     default:
         //handle received CRSF package
         const auto receivedHeader = (crsf_header_t *) DataUlBuffer;
-        crsfRouter.processMessage(&otaConnector, receivedHeader);
+        // the frame size comes off the air, the frame must at least have a type and crc and fit the buffer
+        if (receivedHeader->frame_size >= 2 && crsfFrameFitsBuffer(DataUlBuffer, sizeof(DataUlBuffer)))
+        {
+            crsfRouter.processMessage(&otaConnector, receivedHeader);
+        }
 
     }
 
@@ -1397,12 +1404,14 @@ static void setupSerial()
         // Same default UART0 pins as Serial.begin() when the target doesn't define them
         const int8_t canRxPin = (GPIO_PIN_RCSIGNAL_RX == UNDEF_PIN) ? U0RXD_GPIO_NUM : GPIO_PIN_RCSIGNAL_RX;
         const int8_t canTxPin = (GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN) ? U0TXD_GPIO_NUM : GPIO_PIN_RCSIGNAL_TX;
-        serialIO = new SerialDroneCAN(canTxPin, canRxPin);
+        serialMavlink = new SerialDroneCAN(canTxPin, canRxPin);
+        serialIO = serialMavlink;
     }
 #endif
     else if (mavlinkSerialOutput)
     {
-        serialIO = new SerialMavlink(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialMavlink = new SerialMavlink(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialIO = serialMavlink;
     }
     else if (config.GetSerialProtocol() == PROTOCOL_MSP_DISPLAYPORT)
     {
@@ -1552,6 +1561,7 @@ static void serialShutdown()
         Serial.end();
         delete serialIO;
         serialIO = nullptr;
+        serialMavlink = nullptr;
     }
 }
 
@@ -2184,7 +2194,8 @@ void loop()
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);
     }
 
-    if (isMavlinkProtocol(config.GetSerialProtocol()) && !DataDlSender.IsActive() && ((SerialMavlink *)serialIO)->GetNextPayload(&nextPlayloadSize, DataDlBuffer))
+    // AirPort owns serialIO even when saved or OTA serial protocol is MAVLink.
+    if (!firmwareOptions.is_airport && serialMavlink != nullptr && !DataDlSender.IsActive() && serialMavlink->GetNextPayload(&nextPlayloadSize, DataDlBuffer))
     {
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);
     }

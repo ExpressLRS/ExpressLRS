@@ -734,6 +734,13 @@ const HARDWARE_SCHEMA = [
                 desc: 'If the fan is controlled by PWM'
             },
             {
+                id: 'misc_fan_pwm_freq',
+                label: 'Fan PWM frequency',
+                type: 'uint',
+                size: 5,
+                desc: 'PWM frequency in Hz (default 25000 for 4-wire fans). Use 200-1000 for 2/3-wire fans that have their supply switched by the PWM pin'
+            },
+            {
                 id: 'misc_fan_speeds',
                 label: 'Fan PWM output values',
                 type: 'array',
@@ -780,6 +787,14 @@ const HARDWARE_SCHEMA = [
                 size: 40,
                 icon: 'pwm',
                 desc: 'Comma-separated list of pins used for PWM (and other I/O features)'
+            },
+            {
+                id: 'pwm_output_drive',
+                label: 'PWM output drive',
+                type: 'array',
+                size: 40,
+                icon: 'pwm',
+                desc: 'Comma-separated list with one value per PWM pin, in the same order, for how the pin drives its output. 0 = directly. 1 = through a low-side N-channel MOSFET: servo and DShot signals are inverted, 10kHz duty and On/Off are not. 2 = inverted in every mode, the pin is held high while the output is off.'
             },
             {
                 id: 'pwm_out_only',
