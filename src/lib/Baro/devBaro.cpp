@@ -5,7 +5,7 @@
 
 #include "CRSFRouter.h"
 #include "baro_bmp280.h"
-#include "baro_spl06.h"
+#include "baro_spx06.h"
 #include "logging.h"
 //#include "baro_bmp085.h"
 
@@ -22,10 +22,10 @@ static bool Baro_Detect()
     // I2C Baros
     if (i2c_enabled)
     {
-        if (SPL06::detect())
+        if (SPX06::detect())
         {
-            DBGLN("Detected baro: SPL06");
-            baro = new SPL06();
+            DBGLN("Detected baro: %s", SPX06::isSPA06() ? "SPA06" : "SPL06");
+            baro = new SPX06();
             return true;
         }
         if (BMP280::detect())
