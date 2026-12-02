@@ -128,6 +128,9 @@ uint32_t serialBaud;
 #endif
 
 SerialIO *serialIO = nullptr;
+// serialIO when it is a SerialMavlink, else nullptr. The TX can switch the protocol to MAVLink on a
+// receiver with no serial port (serialIO is then a SerialNOOP), so casting serialIO is not safe
+static SerialMavlink *serialMavlink = nullptr;
 
 #define SERIAL_PROTOCOL_RX Serial
 #define SERIAL1_PROTOCOL_RX Serial1
@@ -1253,9 +1256,9 @@ void DataUlReceiveComplete()
         break;
     case MSP_ELRS_MAVLINK_TLM: // 0xFD
         // raw mavlink data, [1] is the byte count
-        if (config.GetSerialProtocol() == PROTOCOL_MAVLINK && crsfFrameFitsBuffer(DataUlBuffer, sizeof(DataUlBuffer)))
+        if (serialMavlink != nullptr && crsfFrameFitsBuffer(DataUlBuffer, sizeof(DataUlBuffer)))
         {
-            ((SerialMavlink *)serialIO)->forwardMessage(DataUlBuffer);
+            serialMavlink->forwardMessage(DataUlBuffer);
         }
         break;
     default:
@@ -1387,7 +1390,8 @@ static void setupSerial()
     }
     else if (mavlinkSerialOutput)
     {
-        serialIO = new SerialMavlink(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialMavlink = new SerialMavlink(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialIO = serialMavlink;
     }
     else if (config.GetSerialProtocol() == PROTOCOL_MSP_DISPLAYPORT)
     {
@@ -1537,6 +1541,7 @@ static void serialShutdown()
         Serial.end();
         delete serialIO;
         serialIO = nullptr;
+        serialMavlink = nullptr;
     }
 }
 
@@ -2169,7 +2174,7 @@ void loop()
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);
     }
 
-    if (config.GetSerialProtocol() == PROTOCOL_MAVLINK && !DataDlSender.IsActive() && ((SerialMavlink *)serialIO)->GetNextPayload(&nextPlayloadSize, DataDlBuffer))
+    if (serialMavlink != nullptr && !DataDlSender.IsActive() && serialMavlink->GetNextPayload(&nextPlayloadSize, DataDlBuffer))
     {
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);
     }
