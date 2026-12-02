@@ -247,7 +247,8 @@ void processPanTiltRollPacket(const uint32_t now, const mspPacket_t *packet)
     for (unsigned ch=0; ch<CRSF_NUM_CHANNELS; ++ch)
     {
         uint16_t chVal;
-        if (ch >= chStart && payloadPos < (packet->payloadSize - 1))
+        // two bytes per channel; payloadSize - 1 would wrap for an empty payload and use stale buffer contents
+        if (ch >= chStart && payloadPos + 1 < packet->payloadSize)
         {
             chVal = packet->payload[payloadPos] | (packet->payload[payloadPos+1] << 8);
             payloadPos += 2;
@@ -319,6 +320,12 @@ static void BackpackPollAuxStates()
             case HT_ON:
                 enable = true; break;
             default:
+                // the setting can be set to any value via WiFi import, treat values beyond HT_AUX8_DN as off
+                if (config.GetPTREnableChannel() > HT_AUX8_DN)
+                {
+                    enable = false;
+                    break;
+                }
                 enable = CRSF_to_BIT(ChannelData[config.GetPTREnableChannel() / 2 + 3]);
                 if (config.GetPTREnableChannel() % 2)
                     enable = !enable;
@@ -337,7 +344,8 @@ static void BackpackPollAuxStates()
     }
 
     // DVR recording enable
-    if (config.GetDvrAux() != 0)
+    // aux numbers past CRSF_NUM_CHANNELS can only come from an invalid setting (e.g. WiFi import)
+    if (config.GetDvrAux() != 0 && (config.GetDvrAux() - 1) / 2 + AUX1 <= CRSF_NUM_CHANNELS)
     {
         // DVR AUX control is on
         const uint8_t auxNumber = (config.GetDvrAux() - 1) / 2 + AUX1;
