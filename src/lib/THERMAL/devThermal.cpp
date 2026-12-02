@@ -19,6 +19,8 @@ bool is_smart_fan_working = false;
 #include "POWERMGNT.h"
 
 constexpr uint8_t fanChannel = 0;
+// 4-wire fan PWM input standard; fans that have their supply switched need far lower
+constexpr uint32_t fanDefaultPwmFreq = 25000;
 
 #define FAN_MIN_CHANGETIME 10U  // intervals (seconds)
 
@@ -205,7 +207,11 @@ static int start()
 {
     if (GPIO_PIN_FAN_PWM != UNDEF_PIN)
     {
-        ledcSetup(fanChannel, 25000, 8);
+        const uint32_t freq = FAN_PWM_FREQ > 0 ? FAN_PWM_FREQ : fanDefaultPwmFreq;
+        if (ledcSetup(fanChannel, freq, 8) == 0)
+        {
+            ERRLN("Fan PWM %uHz not achievable", freq);
+        }
         ledcAttachPin(GPIO_PIN_FAN_PWM, fanChannel);
         ledcWrite(fanChannel, 0);
     }
