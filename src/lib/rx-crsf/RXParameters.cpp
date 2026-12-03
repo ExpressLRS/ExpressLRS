@@ -583,6 +583,7 @@ void RXEndpoint::registerParameters()
 
   if (OPT_HAS_SERVO_OUTPUT)
   {
+    luaMappingChannelOut.properties.u.max = std::min<int>(GPIO_PIN_PWM_OUTPUTS_COUNT, PWM_MAX_CHANNELS);
     luaparamMappingChannelOut(&luaMappingOutputMode.common, luaMappingChannelOut.properties.u.value);
     registerParameter(&luaMappingFolder);
     registerParameter(&luaMappingChannelOut, [&](propertiesCommon* item, uint8_t arg) {
