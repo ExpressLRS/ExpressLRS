@@ -42,7 +42,8 @@ typedef struct {
     int8_t snr_up, snr_dn;
     uint8_t ant;
     bool dual;           // two receive antennas/radios on the TX
-    uint8_t hop_channels;// FHSS channel count in use
+    uint8_t hop_channels;// FHSS channel count in use (the sub-GHz band in a dual band mode)
+    uint8_t hop_channels2;// 2.4GHz channel count in a dual band (X) mode, else 0
     uint32_t armed_at;   // millis() when arming was first seen, 0 if not armed
     uint32_t linked_at;  // millis() when the link came up, 0 if not linked
 
@@ -87,3 +88,20 @@ float uiEase(float t);
 uint8_t uiBayer4(int x, int y);
 const char *uiLinkName(ui_link_e l);
 uint8_t uiRssiLevel(int8_t rssi); // -120..-30 dBm -> 0..255
+
+// Hop views: one band normally, two side by side in a dual band (X) mode
+static inline int uiHopBands() { return ui.hop_channels2 ? 2 : 1; }
+static inline int uiHopChannels(int band)
+{
+    const int n = band ? ui.hop_channels2 : ui.hop_channels;
+    return n ? n : 80;
+}
+static inline const char *uiHopBandName(int band) { return band ? "2.4G" : "900"; }
+// The part of a [0, width) strip given to a band, with gap pixels between the bands
+static inline void uiHopSpan(int band, int width, int gap, int *x, int *w)
+{
+    const int bands = uiHopBands();
+    const int each = (width - gap * (bands - 1)) / bands;
+    *x = band * (each + gap);
+    *w = each;
+}

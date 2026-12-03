@@ -225,6 +225,43 @@ void ICACHE_RAM_ATTR ProcessOtaDataDl(uint8_t pi1, uint8_t pi2, uint8_t *data1, 
   }
 }
 
+#if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
+// Telemetry slot results for the screen's per-hop views, scored when the slot closes.
+// In a dual band (X) mode radio 1 hops the sub-GHz sequence and radio 2 the 2.4GHz one,
+// and the 2.4GHz packet lands well before the sub-GHz one, so each radio is noted as
+// its packet arrives and scored on its own band.
+static uint8_t hopSlotGot; // bit per radio that received this slot's telemetry
+static int8_t hopSlotRssi[2];
+
+static void ICACHE_RAM_ATTR hopSlotReceived(SX12XX_Radio_Number_t radio)
+{
+  const uint8_t idx = radio == SX12XX_Radio_1 ? 0 : 1;
+  hopSlotGot |= 1 << idx;
+  hopSlotRssi[idx] = idx ? Radio.LastPacketRSSI2 : Radio.LastPacketRSSI;
+}
+
+static void ICACHE_RAM_ATTR hopSlotClose()
+{
+  if (FHSSuseDualBand)
+  {
+    const uint8_t ch[2] = {FHSSsequence[FHSSptr], FHSSsequence_DualBand[FHSSptr]};
+    for (uint8_t band = 0; band < 2; band++)
+      (hopSlotGot & (1 << band)) ? hopStatsHit(band, ch[band], hopSlotRssi[band]) : hopStatsMiss(band, ch[band]);
+  }
+  else if (hopSlotGot)
+  {
+    // the best of the radios that heard it
+    const int8_t rssi = hopSlotGot == 3 ? std::max(hopSlotRssi[0], hopSlotRssi[1]) : hopSlotRssi[hopSlotGot == 1 ? 0 : 1];
+    hopStatsHit(0, FHSSgetCurrChannel(), rssi);
+  }
+  else
+  {
+    hopStatsMiss(0, FHSSgetCurrChannel());
+  }
+  hopSlotGot = 0;
+}
+#endif
+
 static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status const status)
 {
   if (status != SX12xxDriverCommon::SX12XX_RX_OK)
@@ -259,7 +296,9 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
   linkStats.downlink_RSSI_1 = Radio.LastPacketRSSI;
   linkStats.downlink_RSSI_2 = Radio.LastPacketRSSI2;
 #if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
-  hopStatsHit(FHSSsequence[FHSSptr], Radio.LastPacketRSSI);
+  hopSlotReceived(Radio.GetProcessingPacketRadio());
+  if (Radio.hasSecondRadioGotData)
+    hopSlotReceived(Radio.GetProcessingPacketRadio() == SX12XX_Radio_1 ? SX12XX_Radio_2 : SX12XX_Radio_1);
 #endif
 
   // Full res mode
@@ -706,13 +745,16 @@ void ICACHE_RAM_ATTR timerCallback()
     LqTQly.inc();
     return;
   }
-  else if (TelemetryRcvPhase == ttrpExpectingTelem && !LqTQly.currentIsSet())
+  else if (TelemetryRcvPhase == ttrpExpectingTelem)
   {
 #if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
-    hopStatsMiss(FHSSsequence[FHSSptr]);
+    hopSlotClose();
 #endif
-    // Indicate no telemetry packet received to the DP system
-    DynamicPower_TelemetryUpdate(DYNPOWER_UPDATE_MISSED);
+    if (!LqTQly.currentIsSet())
+    {
+      // Indicate no telemetry packet received to the DP system
+      DynamicPower_TelemetryUpdate(DYNPOWER_UPDATE_MISSED);
+    }
   }
 
   TelemetryRcvPhase = ttrpTransmitting;
@@ -839,6 +881,16 @@ bool ICACHE_RAM_ATTR RXdoneISR(SX12xxDriverCommon::rx_status const status)
   // busyTransmitting is required here to prevent accidental rxdone IRQs due to interference triggering RXdoneISR.
   if (LqTQly.currentIsSet() || busyTransmitting)
   {
+#if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
+    // In a dual band mode the other band's copy arrives later; note it for the per-hop views only
+    if (FHSSuseDualBand && !busyTransmitting && status == SX12xxDriverCommon::SX12XX_RX_OK
+        && OtaValidatePacketCrc((OTA_Packet_s *)Radio.RXdataBuffer))
+    {
+      Radio.hasSecondRadioGotData = false;
+      Radio.GetLastPacketStats();
+      hopSlotReceived(Radio.GetProcessingPacketRadio());
+    }
+#endif
     return false; // Already received tlm, do not run ProcessDownlinkPacket() again.
   }
 

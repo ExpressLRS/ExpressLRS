@@ -434,6 +434,7 @@ void uiPullReal(ui_model_t &m)
     // Always: things the demo generator does not fake
     m.dual = isDualRadio();
     m.hop_channels = FHSSgetChannelCount();
+    m.hop_channels2 = FHSSuseDualBand ? FHSSconfigDualBand->freq_count : 0;
     m.power_min = MinPower;
     m.power_max = POWERMGNT::getMaxPower();
     if (m.demo)

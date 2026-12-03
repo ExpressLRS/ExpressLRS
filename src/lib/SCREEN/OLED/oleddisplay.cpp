@@ -925,13 +925,14 @@ static void drawStatsScope(uint32_t now)
 
 static void drawStatsHops(uint32_t now)
 {
-    const int n = ui.hop_channels ? ui.hop_channels : 80;
     char buf[24];
-    // overall telemetry hit rate across all hops
+    // overall telemetry hit rate across all hops (of both bands in a dual band mode)
+    const int bands = uiHopBands();
     uint32_t okSum = 0, cnt = 0;
-    for (int ch = 0; ch < n; ch++)
-        if (hopStats[ch].hits || hopStats[ch].ok)
-            okSum += hopStats[ch].ok, cnt++;
+    for (int band = 0; band < bands; band++)
+        for (int ch = 0; ch < uiHopChannels(band); ch++)
+            if (hopStats[band][ch].hits || hopStats[band][ch].ok)
+                okSum += hopStats[band][ch].ok, cnt++;
     statsHeader("HOPS", now);
     u8g2->setFont(F_SMALL);
     if (cnt)
@@ -940,42 +941,55 @@ static void drawStatsHops(uint32_t now)
         drawRight(98, 8, buf);
     }
 
-    // per-channel telemetry success bars
-    const int y0 = 13, h = 30, x0 = 2, w = 124;
-    for (int ch = 0; ch < n; ch++)
+    const int y0 = 13, h = 30, sy = y0 + h + 3, sh = 9;
+    for (int band = 0; band < bands; band++)
     {
-        const int x = x0 + ch * w / n;
-        const int x2 = x0 + (ch + 1) * w / n - 1;
-        const hopstat_t &s = hopStats[ch];
-        if (!s.hits && !s.ok)
+        const int n = uiHopChannels(band);
+        int x0, w;
+        uiHopSpan(band, 124, 4, &x0, &w);
+        x0 += 2;
+        // per-channel telemetry success bars
+        for (int ch = 0; ch < n; ch++)
         {
-            u8g2->drawPixel(x, y0 + h - 1);
-            continue;
+            const int x = x0 + ch * w / n;
+            const int x2 = x0 + (ch + 1) * w / n - 1;
+            const hopstat_t &s = hopStats[band][ch];
+            if (!s.hits && !s.ok)
+            {
+                u8g2->drawPixel(x, y0 + h - 1);
+                continue;
+            }
+            const int bh = 1 + s.ok * (h - 1) / 255;
+            for (int xx = x; xx <= x2 && xx < x0 + w; xx++)
+                u8g2->drawVLine(xx, y0 + h - bh, bh);
         }
-        const int bh = 1 + s.ok * (h - 1) / 255;
-        for (int xx = x; xx <= x2 && xx < x0 + w; xx++)
-            u8g2->drawVLine(xx, y0 + h - bh, bh);
+        // RSSI heat strip, dithered
+        for (int ch = 0; ch < n; ch++)
+        {
+            const int x = x0 + ch * w / n;
+            const int x2 = x0 + (ch + 1) * w / n;
+            const int lvl = uiRssiLevel(hopStats[band][ch].rssi) / 16;
+            for (int xx = x; xx < x2; xx++)
+                for (int yy = sy; yy < sy + sh; yy++)
+                    if (uiBayer4(xx, yy) < lvl)
+                        u8g2->drawPixel(xx, yy);
+        }
+        u8g2->drawFrame(x0 - 1, sy - 1, w + 2, sh + 2);
+        // current hop marker
+        triangleUp(x0 + hopStatsCurrent[band] * w / n, 56, 2);
     }
-    // RSSI heat strip, dithered
-    const int sy = y0 + h + 3, sh = 9;
-    for (int ch = 0; ch < n; ch++)
-    {
-        const int x = x0 + ch * w / n;
-        const int x2 = x0 + (ch + 1) * w / n;
-        const int lvl = uiRssiLevel(hopStats[ch].rssi) / 16;
-        for (int xx = x; xx < x2; xx++)
-            for (int yy = sy; yy < sy + sh; yy++)
-                if (uiBayer4(xx, yy) < lvl)
-                    u8g2->drawPixel(xx, yy);
-    }
-    u8g2->drawFrame(x0 - 1, sy - 1, w + 2, sh + 2);
-    // current hop marker
-    const int cx = x0 + hopStatsCurrent * w / n;
-    triangleUp(cx, 56, 2);
     u8g2->setFont(F_TINY);
-    u8g2->drawStr(0, 63, "CH0");
-    snprintf(buf, sizeof(buf), "CH%d", n - 1);
-    drawRight(127, 63, buf);
+    if (bands > 1)
+    {
+        u8g2->drawStr(0, 63, uiHopBandName(0));
+        drawRight(127, 63, uiHopBandName(1));
+    }
+    else
+    {
+        u8g2->drawStr(0, 63, "CH0");
+        snprintf(buf, sizeof(buf), "CH%d", uiHopChannels(0) - 1);
+        drawRight(127, 63, buf);
+    }
     drawCentered(64, 63, "OK% / RSSI");
 }
 
@@ -1007,11 +1021,24 @@ static void drawStatsWaterfall(uint32_t now)
                 u8g2->drawPixel(x, y);
         }
     }
-    // current hop ticker along the bottom
-    const int n = ui.hop_channels ? ui.hop_channels : 80;
-    const int cx = hopStatsCurrent * 128 / n;
-    u8g2->drawHLine(cx - 2, 63, 5);
-    u8g2->drawPixel(cx, 62);
+    // current hop ticker along the bottom, one per band; the columns are shared equally between the bands
+    for (int band = 0; band < uiHopBands(); band++)
+    {
+        int bx, bw;
+        uiHopSpan(band, 128, 0, &bx, &bw);
+        if (band)
+        {
+            // dotted divider between the bands
+            u8g2->setDrawColor(0);
+            u8g2->drawVLine(bx, y0, rows);
+            u8g2->setDrawColor(1);
+            for (int y = y0; y < y0 + rows; y += 2)
+                u8g2->drawPixel(bx, y);
+        }
+        const int cx = bx + hopStatsCurrent[band] * bw / uiHopChannels(band);
+        u8g2->drawHLine(cx - 2, 63, 5);
+        u8g2->drawPixel(cx, 62);
+    }
 }
 
 static void drawStats(uint32_t now)

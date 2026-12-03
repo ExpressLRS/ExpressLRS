@@ -44,11 +44,13 @@ int spi_flash_read(uint32_t, void *dst, size_t n)
 
 std::vector<int> simMenu;
 int simMenuPos = 0;
+static bool simDualBand = false; // X mode: 40 sub-GHz channels plus 80 at 2.4GHz
 
 void uiPullReal(ui_model_t &m)
 {
-    m.dual = false;
-    m.hop_channels = 80;
+    m.dual = simDualBand;
+    m.hop_channels = simDualBand ? 40 : 80;
+    m.hop_channels2 = simDualBand ? 80 : 0;
     m.power_min = 1;
     m.power_max = 6;
     if (!m.demo)
@@ -128,6 +130,11 @@ int simScript(Display *d)
         snprintf(n, sizeof n, "2%d_stats_%d", p, p);
         simShot(d, n);
     }
+    // Hops and waterfall in a dual band (X) mode
+    simDualBand = true;
+    d->displayLinkstatsPage(2); simRun(d, 6000); simShot(d, "26_stats_2_xband");
+    d->displayLinkstatsPage(3); simRun(d, 6000); simShot(d, "27_stats_3_xband");
+    simDualBand = false;
 
     // Menu
     simMenu = {STATE_PACKET, STATE_TELEMETRY, STATE_SWITCH, STATE_POWER, STATE_JOYSTICK, STATE_BIND, STATE_WIFI, STATE_VTX};

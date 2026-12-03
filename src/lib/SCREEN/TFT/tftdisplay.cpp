@@ -318,7 +318,10 @@ static void drawSplash(uint32_t now)
     snprintf(pa, sizeof(pa), "%s-%s", shortPower(ui.power_min), shortPower(ui.power_max));
     snprintf(lines[0], 32, "EXPRESSLRS %s", uiVersion());
     snprintf(lines[1], 32, "RADIO  %s", radioName());
-    snprintf(lines[2], 32, "HOPS   %d CH", ui.hop_channels);
+    if (ui.hop_channels2)
+        snprintf(lines[2], 32, "HOPS   %d+%d CH", ui.hop_channels, ui.hop_channels2);
+    else
+        snprintf(lines[2], 32, "HOPS   %d CH", ui.hop_channels);
     snprintf(lines[3], 32, "PA     %s", pa);
     snprintf(lines[4], 32, "SCREEN 160X80 RGB");
     snprintf(lines[5], 32, "READY");
@@ -965,29 +968,35 @@ static void drawStatsScope(uint32_t now)
     }
 }
 
-// Polar "sunburst": one spoke per FHSS channel, length = telemetry success
-static void drawStatsHops(uint32_t now)
+// Telemetry success of a band as a percentage (-1 if nothing heard yet), and how many hops are weak
+static int hopSummary(int band, uint32_t *bad)
 {
-    const int n = ui.hop_channels ? ui.hop_channels : 80;
-    char buf[24];
-    const uint16_t a = accent();
-    statsHeader("HOPS");
-    uint32_t okSum = 0, cnt = 0, bad = 0;
+    const int n = uiHopChannels(band);
+    uint32_t okSum = 0, cnt = 0;
     for (int ch = 0; ch < n; ch++)
-        if (hopStats[ch].hits || hopStats[ch].ok)
+    {
+        const hopstat_t &st = hopStats[band][ch];
+        if (st.hits || st.ok)
         {
-            okSum += hopStats[ch].ok, cnt++;
-            if (hopStats[ch].ok < 140) bad++;
+            okSum += st.ok, cnt++;
+            if (st.ok < 140) (*bad)++;
         }
+    }
+    return cnt ? (int)(okSum * 100 / 255 / cnt) : -1;
+}
 
-    const int cx = 80, cy = 45, rIn = 9, rOut = 30;
+// Polar "sunburst": one spoke per FHSS channel, length = telemetry success
+static void drawSunburst(int band, int cx, int cy, int rIn, int rOut)
+{
+    const int n = uiHopChannels(band);
+    const uint16_t a = accent();
     cv->drawCircle(cx, cy, rOut + 1, K_G1);
     cv->drawCircle(cx, cy, (rIn + rOut) / 2, K_G1);
     for (int ch = 0; ch < n; ch++)
     {
         const float ang = ch * 2 * M_PI / n - M_PI / 2;
         const float c = cosf(ang), s = sinf(ang);
-        const hopstat_t &st = hopStats[ch];
+        const hopstat_t &st = hopStats[band][ch];
         if (!st.hits && !st.ok)
         {
             pixel(cx + (int)(c * rOut), cy + (int)(s * rOut), K_G2);
@@ -1003,18 +1012,53 @@ static void drawStatsHops(uint32_t now)
     }
     {
         // current hop
-        const float ang = hopStatsCurrent * 2 * M_PI / n - M_PI / 2;
+        const float ang = hopStatsCurrent[band] * 2 * M_PI / n - M_PI / 2;
         cv->drawLine(cx + (int)(cosf(ang) * (rOut + 2)), cy + (int)(sinf(ang) * (rOut + 2)),
                      cx + (int)(cosf(ang) * (rOut + 6)), cy + (int)(sinf(ang) * (rOut + 6)), a);
     }
     cv->fillCircle(cx, cy, 2, K_G3);
+}
+
+static void drawStatsHops(uint32_t now)
+{
+    char buf[24];
+    const uint16_t a = accent();
+    statsHeader("HOPS");
+    uint32_t bad = 0;
+
+    if (uiHopBands() > 1)
+    {
+        // dual band (X) mode: a sunburst per band, weak hops of both in the middle
+        for (int band = 0; band < 2; band++)
+        {
+            const int cx = band ? 120 : 40;
+            drawSunburst(band, cx, 44, 7, 22);
+            const int ok = hopSummary(band, &bad);
+            if (ok >= 0)
+                snprintf(buf, sizeof(buf), "%s %d%%", uiHopBandName(band), ok);
+            else
+                snprintf(buf, sizeof(buf), "%s --", uiHopBandName(band));
+            cv->setFont(F_SMALL);
+            textC(cx, 79, buf, K_W);
+        }
+        cv->setFont(F_SMALL);
+        textC(80, 36, "WEAK", K_G3);
+        snprintf(buf, sizeof(buf), "%d", (int)bad);
+        cv->setFont(F_BOLD12);
+        textC(80, 52, buf, bad ? a : K_W);
+        return;
+    }
+
+    const int n = uiHopChannels(0);
+    const int ok = hopSummary(0, &bad);
+    drawSunburst(0, 80, 45, 9, 30);
 
     // side readouts
     cv->setFont(F_SMALL);
     text(2, 24, "TLM OK", K_G3);
     cv->setFont(F_NUM20);
-    if (cnt)
-        snprintf(buf, sizeof(buf), "%d", (int)(okSum * 100 / 255 / cnt));
+    if (ok >= 0)
+        snprintf(buf, sizeof(buf), "%d", ok);
     else
         snprintf(buf, sizeof(buf), "--");
     text(2, 48, buf, K_W);
@@ -1058,14 +1102,30 @@ static void drawStatsWaterfall(uint32_t now)
     cv->drawFastHLine(0, yb, SCREEN_X, K_G2);
     for (int x = 0; x < SCREEN_X; x += 16)
         cv->drawFastVLine(x, yb + 1, 2, K_G2);
-    const int n = ui.hop_channels ? ui.hop_channels : 80;
-    const int cx = hopStatsCurrent * SCREEN_X / n;
-    cv->fillTriangle(cx, yb + 1, cx - 3, yb + 5, cx + 3, yb + 5, accent());
+    // the waterfall columns are shared equally between the bands
+    const int bands = uiHopBands();
+    for (int band = 0; band < bands; band++)
+    {
+        int bx, bw;
+        uiHopSpan(band, SCREEN_X, 0, &bx, &bw);
+        if (band)
+            cv->drawFastVLine(bx, y0, UI_WF_ROWS + 1, K_G2);
+        const int cx = bx + hopStatsCurrent[band] * bw / uiHopChannels(band);
+        cv->fillTriangle(cx, yb + 1, cx - 3, yb + 5, cx + 3, yb + 5, accent());
+    }
     cv->setFont(F_SMALL);
-    text(0, 79, "CH0", K_G3);
     char buf[8];
-    snprintf(buf, sizeof(buf), "CH%d", n - 1);
-    textR(159, 79, buf, K_G3);
+    if (bands > 1)
+    {
+        text(0, 79, uiHopBandName(0), K_G3);
+        textR(159, 79, uiHopBandName(1), K_G3);
+    }
+    else
+    {
+        text(0, 79, "CH0", K_G3);
+        snprintf(buf, sizeof(buf), "CH%d", uiHopChannels(0) - 1);
+        textR(159, 79, buf, K_G3);
+    }
     textC(80, 79, "24 SEC", K_G2);
 }
 

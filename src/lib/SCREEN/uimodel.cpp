@@ -14,6 +14,7 @@ uint32_t uiWfRows = 0;
 static uint32_t lastHistMs = 0;
 static uint32_t lastWfMs = 0;
 static ui_link_e prevLink = UI_SEARCHING;
+static uint8_t prevHopChannels[HOPSTATS_BANDS];
 
 #define HIST_PERIOD_MS 250
 #define WF_PERIOD_MS   500
@@ -157,24 +158,27 @@ static void demoLink(uint32_t now)
 
     // Telemetry slots: a "WiFi" burst parks on channels 18..40 every so often,
     // plus fading that walks across the band.
-    const int ch_count = ui.hop_channels ? ui.hop_channels : 80;
-    const bool wifiBurst = fmodf(t, 9.0f) < 4.5f;
-    for (int i = 0; i < 24; i++)
+    for (int band = 0; band < uiHopBands(); band++)
     {
-        int ch = xrand() % ch_count;
-        float p = lq / 100.0f;
-        float fade = 0.5f + 0.5f * sinf(ch * 0.35f + t * 0.8f);
-        float chRssi = best - 10.0f * fade + (frand() - 0.5f) * 4.0f;
-        if (wifiBurst && ch >= 18 && ch <= 40)
+        const int ch_count = uiHopChannels(band);
+        const bool wifiBurst = fmodf(t, 9.0f) < 4.5f;
+        for (int i = 0; i < 24; i++)
         {
-            p *= 0.35f + 0.5f * fabsf(sinf(ch * 0.9f + t));
+            int ch = xrand() % ch_count;
+            float p = lq / 100.0f;
+            float fade = 0.5f + 0.5f * sinf(ch * 0.35f + t * 0.8f);
+            float chRssi = best - 10.0f * fade + (frand() - 0.5f) * 4.0f;
+            if (wifiBurst && ch >= 18 && ch <= 40)
+            {
+                p *= 0.35f + 0.5f * fabsf(sinf(ch * 0.9f + t));
+            }
+            if (ch >= 60 && ch <= 63)
+                p *= 0.6f; // a permanently noisy spot
+            if (frand() < p)
+                hopStatsHit(band, ch, (int8_t)chRssi);
+            else
+                hopStatsMiss(band, ch);
         }
-        if (ch >= 60 && ch <= 63)
-            p *= 0.6f; // a permanently noisy spot
-        if (frand() < p)
-            hopStatsHit(ch, (int8_t)chRssi);
-        else
-            hopStatsMiss(ch);
     }
 }
 
@@ -207,12 +211,17 @@ static void waterfallRow()
     const uint8_t *prev = uiWaterfall[uiWfHead];
     uiWfHead = (uiWfHead + 1) % UI_WF_ROWS;
     uint8_t *row = uiWaterfall[uiWfHead];
-    const int n = ui.hop_channels ? ui.hop_channels : 80;
+    // each band gets an equal share of the columns
+    const int bands = uiHopBands();
+    const int perBand = UI_WF_COLS / bands;
     for (int c = 0; c < UI_WF_COLS; c++)
     {
+        const int band = c / perBand < bands ? c / perBand : bands - 1;
+        const int bc = c - band * perBand;
+        const int n = uiHopChannels(band);
         // bin channels onto columns
-        int ch0 = c * n / UI_WF_COLS;
-        int ch1 = (c + 1) * n / UI_WF_COLS;
+        int ch0 = bc * n / perBand;
+        int ch1 = (bc + 1) * n / perBand;
         if (ch1 <= ch0) ch1 = ch0 + 1;
         // What happened on these hops since the last row: best hit RSSI,
         // knocked down by any misses. Unvisited cells fade out from the row above.
@@ -220,7 +229,7 @@ static void waterfallRow()
         bool visited = false;
         for (int ch = ch0; ch < ch1 && ch < HOPSTATS_MAX_CHANNELS; ch++)
         {
-            hopstat_t &s = hopStats[ch];
+            hopstat_t &s = hopStats[band][ch];
             if (s.rowBest || s.rowMiss)
                 visited = true;
             const int lvl = uiRssiLevel(s.rowBest);
@@ -245,6 +254,14 @@ static void waterfallRow()
 void uiModelUpdate(uint32_t now)
 {
     uiPullReal(ui); // returns early for the link fields when ui.demo is set
+    if (ui.hop_channels != prevHopChannels[0] || ui.hop_channels2 != prevHopChannels[1])
+    {
+        // the bands or channel counts changed, so the old per-hop history no longer lines up
+        prevHopChannels[0] = ui.hop_channels;
+        prevHopChannels[1] = ui.hop_channels2;
+        hopStatsReset();
+        memset(uiWaterfall, 0, sizeof(uiWaterfall));
+    }
     if (ui.demo)
         demoLink(now);
 
