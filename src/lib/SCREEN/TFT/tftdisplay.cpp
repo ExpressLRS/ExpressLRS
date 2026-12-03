@@ -298,6 +298,16 @@ static void statusBar(uint32_t now)
 
 // ---------------------------------------------------------------- splash
 
+// The self test stays up this long once it has finished typing; capped in case it never finishes
+#define SPLASH_DWELL_MS 2500
+#define SPLASH_MAX_MS 8000
+static uint32_t splashTypedAt; // millis() when the self test finished typing, 0 until then
+
+static bool splashDone(uint32_t now)
+{
+    return (splashTypedAt && now - splashTypedAt >= SPLASH_DWELL_MS) || now - sceneStart >= SPLASH_MAX_MS;
+}
+
 static void drawSplash(uint32_t now)
 {
     const uint32_t t = now - sceneStart;
@@ -338,6 +348,8 @@ static void drawSplash(uint32_t now)
         memcpy(part, lines[i], n);
         part[n] = 0;
         const int w = text(2, y, part, i == 0 || i == 5 ? K_W : K_G3);
+        if (i == 5 && n == len && !splashTypedAt)
+            splashTypedAt = now;
         budget -= len + 4; // a beat between lines
         if (n < len || budget <= 0)
         {
@@ -1311,12 +1323,17 @@ void TFTDisplay::displaySplashScreen()
     logoValid = logo && spi_flash_read(logo_image, logo, SCREEN_X * LOGO_H * 2) == ESP_OK;
     setScene(SC_SPLASH);
     sceneStart = millis();
+    splashTypedAt = 0;
     render(millis());
 }
 
 void TFTDisplay::displayIdleScreen(uint8_t changed, uint8_t rate_index, uint8_t power_index, uint8_t ratio_index, uint8_t motion_index, uint8_t fan_index, bool dynamic, uint8_t running_power_index, uint8_t temperature, message_index_t message_index)
 {
     storeIdle(rate_index, power_index, ratio_index, dynamic, running_power_index, temperature);
+    // The FSM leaves the splash on a fixed timer; hold it until the self test has been read.
+    // Any other screen (a key press) still replaces it at once.
+    if (scene == SC_SPLASH && !splashDone(millis()))
+        return;
     if (logo && scene != SC_SPLASH)
     {
         free(logo); // only needed for the splash

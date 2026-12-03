@@ -104,6 +104,8 @@ int simScript(Display *d)
     simRun(d, 400);  simShot(d, "01_splash_a");
     simRun(d, 500);  simShot(d, "02_splash_b");
     simRun(d, 1600); simShot(d, "03_splash_c");
+    idleParams(d, 4, 4, 2, 3, true); // the FSM asks for idle at 3 s; the self test should stay up
+    simRun(d, 1500); simShot(d, "04_splash_hold");
 
     // Idle: demo timeline is searching 0-7s, linked 7-26s, armed 26-58s (80s cycle)
     sim_ms = 2000;
