@@ -258,7 +258,9 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
   linkStats.downlink_SNR = SNR_DESCALE(Radio.LastPacketSNRRaw);
   linkStats.downlink_RSSI_1 = Radio.LastPacketRSSI;
   linkStats.downlink_RSSI_2 = Radio.LastPacketRSSI2;
+#if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
   hopStatsHit(FHSSsequence[FHSSptr], Radio.LastPacketRSSI);
+#endif
 
   // Full res mode
   if (OtaIsFullRes)
@@ -706,7 +708,9 @@ void ICACHE_RAM_ATTR timerCallback()
   }
   else if (TelemetryRcvPhase == ttrpExpectingTelem && !LqTQly.currentIsSet())
   {
+#if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
     hopStatsMiss(FHSSsequence[FHSSptr]);
+#endif
     // Indicate no telemetry packet received to the DP system
     DynamicPower_TelemetryUpdate(DYNPOWER_UPDATE_MISSED);
   }
