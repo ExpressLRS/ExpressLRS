@@ -140,15 +140,9 @@ static int handle(void)
     {
         int key = INPUT_KEY_NO_PRESS;
         bool isLongPressed = false;
-        // if we are using analog joystick then we can't cancel because WiFi is using the ADC2 (i.e. channel >= 8)!
-        if (connectionState == wifiUpdate && digitalPinToAnalogChannel(GPIO_PIN_JOYSTICK) >= 8)
-        {
-            key = INPUT_KEY_NO_PRESS;
-        }
-        else
-        {
-            fivewaybutton.update(&key, &isLongPressed);
-        }
+        // An analog joystick on ADC2 reads no key while Wi-Fi holds the ADC (always on the ESP32,
+        // only now and then on the S3), see devADC
+        fivewaybutton.update(&key, &isLongPressed);
 #if defined(DEBUG_SCREEN_REMOTE)
         pollRemote(); // also works in WiFi mode, where the analog joystick is ignored
         if (remoteKey != INPUT_KEY_NO_PRESS)
