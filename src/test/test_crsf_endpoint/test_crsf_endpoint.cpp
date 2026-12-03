@@ -30,7 +30,9 @@ public:
                 memcpy(&lastForwardedMessage, message, sizeof(crsf_header_t));
             else
                 memcpy(&lastForwardedMessage, message, sizeof(crsf_ext_header_t));
-            memcpy(lastFrame, message, message->frame_size + CRSF_FRAME_NOT_COUNTED_BYTES);
+            // Other tests pass bare headers whose frame_size exceeds the object
+            if (message->type == CRSF_FRAMETYPE_PARAMETER_SETTINGS_ENTRY)
+                memcpy(lastFrame, message, message->frame_size + CRSF_FRAME_NOT_COUNTED_BYTES);
         }
     }
 
