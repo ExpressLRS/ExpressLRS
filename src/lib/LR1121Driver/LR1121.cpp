@@ -664,6 +664,11 @@ void ICACHE_RAM_ATTR LR1121Driver::TXnb(uint8_t *data, const bool sendGeminiBuff
     WORD_ALIGNED_ATTR uint8_t outBuffer[32] = {0};
     const uint8_t length = PayloadLength + 3; // 3 extra zero bytes for the 24-bit timeout
     codec->encode(outBuffer, data, PayloadLength);
+
+    // Starting an FSK TX straight from continuous RX occasionally sends only the preamble then
+    // reports TX done (~1 in 900 at K1000). Going through FS first avoids it, for 16us more delay.
+    SetMode(LR1121_MODE_FS, radioNumber);
+
     if (sendGeminiBuffer)
     {
         hal.WriteCommand(LR11XX_RADIO_WRITE_BUFFER8_SET_TX, outBuffer, length, SX12XX_Radio_1);
