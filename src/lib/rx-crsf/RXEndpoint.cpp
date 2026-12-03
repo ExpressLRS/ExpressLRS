@@ -1,6 +1,7 @@
 #include "RXEndpoint.h"
 
 #if !defined(UNIT_TEST)
+#include "common.h"
 #include "config.h"
 #include "rxtx_intf.h"
 #if defined(PLATFORM_ESP32)
@@ -27,22 +28,34 @@ bool RXEndpoint::handleRaw(const crsf_header_t *message)
     if (message->sync_byte == CRSF_ADDRESS_CRSF_RECEIVER && message->frame_size >= 4 && message->type == CRSF_FRAMETYPE_COMMAND)
     {
         uint8_t *payload = (uint8_t *)message + sizeof(crsf_header_t);
+        const bool isBootloader = payload[0] == 'b' && payload[1] == 'l';
+        const bool isBind = payload[0] == 'b' && payload[1] == 'd';
+        const bool isModelId = payload[0] == 'm' && payload[1] == 'm';
+        if (!isBootloader && !isBind && !isModelId)
+        {
+            return false;
+        }
+
+        // These are for flashing and setup, ignore them while there is a radio link
+        if (connectionState == connected || connectionState == tentative)
+        {
+            return true;
+        }
+
         // Non CRSF, dest=b src=l -> reboot to bootloader
-        if (payload[0] == 'b' && payload[1] == 'l')
+        if (isBootloader)
         {
             reset_into_bootloader();
-            return true;
         }
-        if (payload[0] == 'b' && payload[1] == 'd')
+        else if (isBind)
         {
             EnterBindingModeSafely();
-            return true;
         }
-        if (payload[0] == 'm' && payload[1] == 'm')
+        else
         {
             config.SetModelId(payload[2]);
-            return true;
         }
+        return true;
     }
     return false;
 }
@@ -66,7 +79,12 @@ void RXEndpoint::handleMessage(const crsf_header_t *message)
     }
     else if (OPT_HAS_VTX_SPI && message->type == CRSF_FRAMETYPE_MSP_WRITE && extMessage->payload[2] == MSP_SET_VTX_CONFIG)
     {
-        vtxSPIFrequency = getFreqByIdx(extMessage->payload[3]);
+        const uint16_t freq = getFreqByIdx(extMessage->payload[3]);
+        if (freq == 0)
+        {
+            return; // invalid band/channel index
+        }
+        vtxSPIFrequency = freq;
         if (extMessage->payload[1] >= 4) // If packet has 4 bytes it also contains power idx and pitmode.
         {
             vtxSPIPowerIdx = extMessage->payload[5];
