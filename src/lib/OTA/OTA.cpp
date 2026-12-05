@@ -473,6 +473,34 @@ void OtaResetChannelDataComplete()
     OtaChannelDataComplete = false;
 }
 
+/**
+ * @brief Last channel (0-based) of the contiguous range the current packet mode carries
+ * Hybrid/Wide and full res 12ch carry CH1-12, full res 8ch CH1-8, full res 16ch CH1-16
+ */
+static uint8_t ICACHE_RAM_ATTR OtaLastChannel()
+{
+    if (OtaIsFullRes)
+    {
+        switch (OtaSwitchModeCurrent)
+        {
+            case smWideOr8ch:
+                return 7;
+            case smHybridOr16ch:
+                return 15;
+            case sm12ch:
+            default:
+                return 11;
+        }
+    }
+    return 11;
+}
+
+bool OtaIsChannelInCurrentMode(uint8_t channel)
+{
+    // Every mode except full res 16ch also puts the arm status in CH14 (AUX10)
+    return channel <= OtaLastChannel() || channel == 13;
+}
+
 bool ICACHE_RAM_ATTR OtaIsChannelDataComplete(uint32_t const *channelData)
 {
 #if defined(DEBUG_RCVR_LINKSTATS)
@@ -481,22 +509,7 @@ bool ICACHE_RAM_ATTR OtaIsChannelDataComplete(uint32_t const *channelData)
     return true;
 #else
     if (!OtaChannelDataComplete) {
-        uint8_t lastRequiredChannel = 11;
-        if (OtaIsFullRes)
-        {
-            switch (OtaSwitchModeCurrent)
-            {
-                case smWideOr8ch:
-                    lastRequiredChannel = 7;
-                    break;
-                case sm12ch:
-                    lastRequiredChannel = 11;
-                    break;
-                case smHybridOr16ch:
-                    lastRequiredChannel = 15;
-                    break;
-            }
-        }
+        const uint8_t lastRequiredChannel = OtaLastChannel();
 
         for (uint8_t ch = 0; ch <= lastRequiredChannel; ++ch)
         {
