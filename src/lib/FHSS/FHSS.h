@@ -145,6 +145,12 @@ static inline uint8_t FHSSgetCurrIndex()
     return FHSSptr;
 }
 
+// Get the channel index of the current hop in the band in use
+static inline uint8_t FHSSgetCurrChannel()
+{
+    return FHSSusePrimaryFreqBand ? FHSSsequence[FHSSptr] : FHSSsequence_DualBand[FHSSptr];
+}
+
 // Is the current frequency the sync frequency
 static inline uint8_t FHSSonSyncChannel()
 {
