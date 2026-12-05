@@ -500,6 +500,17 @@ static void luaparamMappingOutputMode(propertiesCommon *item, uint8_t arg)
     configureSerialPin(1, oldMode, newPwmCh.val.mode);
   }
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
+
+#if defined(PLATFORM_ESP32)
+  // Serial2 takes its pins from the outputs, so restart it when an output moves to or from Serial2
+  const auto isSerial2 = [](uint8_t mode) { return mode == somSerial1RX || mode == somSerial1TX; };
+  if (oldMode != newPwmCh.val.mode && (isSerial2(oldMode) || isSerial2(newPwmCh.val.mode)))
+  {
+    deferExecutionMillis(100, [](){
+      reconfigureSerial1();
+    });
+  }
+#endif
 }
 
 static void luaparamMappingInverted(propertiesCommon *item, uint8_t arg)
