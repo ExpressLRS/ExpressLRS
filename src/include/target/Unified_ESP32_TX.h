@@ -102,7 +102,9 @@
 #define OPT_HAS_SCREEN (hardware_int(HARDWARE_screen_type) > 0)
 #define OPT_HAS_OLED_I2C (hardware_int(HARDWARE_screen_type)==1)
 #define OPT_HAS_OLED_SPI (hardware_int(HARDWARE_screen_type)==2)
-#define OPT_HAS_TFT_SCREEN (hardware_int(HARDWARE_screen_type)==4)
+#define OPT_HAS_TFT_ST7735 (hardware_int(HARDWARE_screen_type)==4)
+#define OPT_HAS_TFT_ST7735S (hardware_int(HARDWARE_screen_type)==5)
+#define OPT_HAS_TFT_SCREEN (OPT_HAS_TFT_ST7735 || OPT_HAS_TFT_ST7735S)
 
 #define GPIO_PIN_SCREEN_CS hardware_pin(HARDWARE_screen_cs)         // SPI
 #define GPIO_PIN_SCREEN_DC hardware_pin(HARDWARE_screen_dc)         // SPI
@@ -130,6 +132,7 @@
 // Misc sensors & things
 #define GPIO_PIN_FAN_EN hardware_pin(HARDWARE_misc_fan_en)
 #define GPIO_PIN_FAN_PWM hardware_pin(HARDWARE_misc_fan_pwm)
+#define FAN_PWM_FREQ hardware_int(HARDWARE_misc_fan_pwm_freq)
 #define GPIO_PIN_FAN_TACHO hardware_pin(HARDWARE_misc_fan_tacho)
 #define GPIO_PIN_FAN_SPEEDS hardware_u16_array(HARDWARE_misc_fan_speeds)
 #define GPIO_PIN_FAN_SPEEDS_COUNT hardware_int(HARDWARE_misc_fan_speeds_count)
