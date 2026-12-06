@@ -16,6 +16,7 @@ uint8_t UID[UID_LEN] {};  // "bind phrase" ID
 elrsLinkStatistics_t linkStats {};
 bool isArmed = false;       // global arming status for other functions
 bool OtaIsFullRes;
+uint8_t OtaNumChannels;
 volatile uint8_t OtaNonce;
 uint16_t OtaCrcInitializer;
 OtaSwitchMode_e OtaSwitchModeCurrent;
@@ -474,31 +475,13 @@ void OtaResetChannelDataComplete()
 }
 
 /**
- * @brief Last channel (0-based) of the contiguous range the current packet mode carries
+ * @brief True if the current packet mode carries this channel (0-based)
  * Hybrid/Wide and full res 12ch carry CH1-12, full res 8ch CH1-8, full res 16ch CH1-16
  */
-static uint8_t ICACHE_RAM_ATTR OtaLastChannel()
-{
-    if (OtaIsFullRes)
-    {
-        switch (OtaSwitchModeCurrent)
-        {
-            case smWideOr8ch:
-                return 7;
-            case smHybridOr16ch:
-                return 15;
-            case sm12ch:
-            default:
-                return 11;
-        }
-    }
-    return 11;
-}
-
 bool OtaIsChannelInCurrentMode(uint8_t channel)
 {
     // Every mode except full res 16ch also puts the arm status in CH14 (AUX10)
-    return channel <= OtaLastChannel() || channel == 13;
+    return channel < OtaNumChannels || channel == 13;
 }
 
 bool ICACHE_RAM_ATTR OtaIsChannelDataComplete(uint32_t const *channelData)
@@ -509,9 +492,7 @@ bool ICACHE_RAM_ATTR OtaIsChannelDataComplete(uint32_t const *channelData)
     return true;
 #else
     if (!OtaChannelDataComplete) {
-        const uint8_t lastRequiredChannel = OtaLastChannel();
-
-        for (uint8_t ch = 0; ch <= lastRequiredChannel; ++ch)
+        for (uint8_t ch = 0; ch < OtaNumChannels; ++ch)
         {
             if (channelData[ch] == CRSF_CHANNEL_VALUE_UNSET)
             {
@@ -565,7 +546,6 @@ void ICACHE_RAM_ATTR GeneratePacketCrcStd(OTA_Packet_s * const otaPktPtr)
 void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
 {
     OtaIsFullRes = (packetSize == OTA8_PACKET_SIZE);
-
     if (OtaIsFullRes)
     {
         OtaValidatePacketCrc = &ValidatePacketCrcFull;
@@ -581,8 +561,20 @@ void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
         #if defined(TARGET_RX) || defined(UNIT_TEST)
         OtaUnpackChannelData = &UnpackChannelData8ch;
         #endif
-    } // is8ch
 
+        switch (switchMode)
+        {
+        case smWideOr8ch:
+            OtaNumChannels = 8;
+            break;
+        case sm12ch:
+            OtaNumChannels = 12;
+            break;
+        case smHybridOr16ch:
+            OtaNumChannels = 16;
+            break;
+        }
+    } // is8ch
     else
     {
         OtaValidatePacketCrc = &ValidatePacketCrcStd;
@@ -598,7 +590,6 @@ void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
             OtaUnpackChannelData = &UnpackChannelDataHybridWide;
             #endif
         } // !is8ch and smWideOr8ch
-
         else
         {
             #if defined(TARGET_TX) || defined(UNIT_TEST)
@@ -608,6 +599,7 @@ void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
             OtaUnpackChannelData = &UnpackChannelDataHybridSwitch8;
             #endif
         } // !is8ch and smHybridOr16ch
+        OtaNumChannels = 12;
     }
 
     OtaSwitchModeCurrent = switchMode;
