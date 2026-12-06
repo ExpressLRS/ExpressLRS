@@ -180,6 +180,34 @@ static selectionParameter luaMappingInverted = {
     STR_EMPTYSPACE
 };
 
+static selectionParameter luaMappingStretch = {
+    {"Stretch", CRSF_TEXT_SELECTION},
+    0, // value
+    "Off;On",
+    STR_EMPTYSPACE
+};
+
+// Option order follows eServoOutputFailsafeMode, which differs from eFailsafeMode
+static selectionParameter luaMappingFailsafeMode = {
+    {"Failsafe", CRSF_TEXT_SELECTION},
+    0, // value
+    "Set Pos;No Pulses;Last Pos",
+    STR_EMPTYSPACE
+};
+
+// int16Parameter properties go to the wire as stored, so they are kept big-endian
+static int16Parameter luaMappingFailsafePos = {
+  {"Failsafe Pos", CRSF_UINT16},
+  {
+    {
+      0,                             // value
+      htobe16(US_CHANNEL_VALUE_MIN), // min
+      htobe16(US_CHANNEL_VALUE_MAX), // max
+    }
+  },
+  "us"
+};
+
 static commandParameter luaSetFailsafe = {
     {"Set Failsafe Pos", CRSF_COMMAND},
     lcsIdle, // step
@@ -204,6 +232,18 @@ static commandParameter luaBindMode = {
 static uint8_t sanitizePwmMode(uint8_t mode)
 {
     return OPT_PWM_OUT_ONLY && mode >= somSerial ? som50Hz : mode;
+}
+
+void RXEndpoint::loadMappingChannelFields()
+{
+    const rx_config_pwm_t *pwmCh = config.GetPwmChannel(luaMappingChannelOut.properties.u.value - 1);
+    setUint8Value(&luaMappingChannelIn, pwmCh->val.inputChannel + 1);
+    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmMode(pwmCh->val.mode));
+    setTextSelectionValue(&luaMappingInverted, pwmCh->val.inverted);
+    setTextSelectionValue(&luaMappingStretch, pwmCh->val.stretched);
+    setTextSelectionValue(&luaMappingFailsafeMode, pwmCh->val.failsafeMode);
+    setUint16Value(&luaMappingFailsafePos, pwmCh->val.failsafe + US_CHANNEL_VALUE_MIN);
+    LUA_FIELD_VISIBLE(luaMappingFailsafePos, pwmCh->val.failsafeMode == PWMFAILSAFE_SET_POSITION)
 }
 
 void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
@@ -394,10 +434,7 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     }
 
     // update the related fields to represent the selected channel
-    const rx_config_pwm_t *pwmCh = config.GetPwmChannel(luaMappingChannelOut.properties.u.value - 1);
-    setUint8Value(&luaMappingChannelIn, pwmCh->val.inputChannel + 1);
-    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmMode(pwmCh->val.mode));
-    setTextSelectionValue(&luaMappingInverted, pwmCh->val.inverted);
+    loadMappingChannelFields();
 }
 
 static void luaparamMappingChannelIn(propertiesCommon *item, uint8_t arg)
@@ -472,6 +509,43 @@ static void luaparamMappingInverted(propertiesCommon *item, uint8_t arg)
   rx_config_pwm_t newPwmCh;
   newPwmCh.raw = config.GetPwmChannel(ch)->raw;
   newPwmCh.val.inverted = arg;
+
+  config.SetPwmChannelRaw(ch, newPwmCh.raw);
+}
+
+static void luaparamMappingStretch(propertiesCommon *item, uint8_t arg)
+{
+  UNUSED(item);
+  const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
+  rx_config_pwm_t newPwmCh;
+  newPwmCh.raw = config.GetPwmChannel(ch)->raw;
+  newPwmCh.val.stretched = arg;
+
+  config.SetPwmChannelRaw(ch, newPwmCh.raw);
+}
+
+static void luaparamMappingFailsafeMode(propertiesCommon *item, uint8_t arg)
+{
+  UNUSED(item);
+  if (arg > PWMFAILSAFE_LAST_POSITION)
+  {
+    return;
+  }
+  const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
+  rx_config_pwm_t newPwmCh;
+  newPwmCh.raw = config.GetPwmChannel(ch)->raw;
+  newPwmCh.val.failsafeMode = arg;
+
+  config.SetPwmChannelRaw(ch, newPwmCh.raw);
+}
+
+static void luaparamMappingFailsafePos(propertiesCommon *item, int32_t arg)
+{
+  UNUSED(item);
+  const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
+  rx_config_pwm_t newPwmCh;
+  newPwmCh.raw = config.GetPwmChannel(ch)->raw;
+  newPwmCh.val.failsafe = constrain(arg, US_CHANNEL_VALUE_MIN, US_CHANNEL_VALUE_MAX) - US_CHANNEL_VALUE_MIN;
 
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
 }
@@ -583,6 +657,7 @@ void RXEndpoint::registerParameters()
 
   if (OPT_HAS_SERVO_OUTPUT)
   {
+    luaMappingChannelOut.properties.u.max = std::min<int>(GPIO_PIN_PWM_OUTPUTS_COUNT, PWM_MAX_CHANNELS);
     luaparamMappingChannelOut(&luaMappingOutputMode.common, luaMappingChannelOut.properties.u.value);
     registerParameter(&luaMappingFolder);
     registerParameter(&luaMappingChannelOut, [&](propertiesCommon* item, uint8_t arg) {
@@ -591,6 +666,9 @@ void RXEndpoint::registerParameters()
     registerParameter(&luaMappingChannelIn, &luaparamMappingChannelIn, luaMappingFolder.common.id);
     registerParameter(&luaMappingOutputMode, &luaparamMappingOutputMode, luaMappingFolder.common.id);
     registerParameter(&luaMappingInverted, &luaparamMappingInverted, luaMappingFolder.common.id);
+    registerParameter(&luaMappingStretch, &luaparamMappingStretch, luaMappingFolder.common.id);
+    registerParameter(&luaMappingFailsafeMode, &luaparamMappingFailsafeMode, luaMappingFolder.common.id);
+    registerParameter(&luaMappingFailsafePos, &luaparamMappingFailsafePos, luaMappingFolder.common.id);
     registerParameter(&luaSetFailsafe, [&](propertiesCommon* item, uint8_t arg) {
         luaparamSetFailsafe(item, arg);
     });
@@ -654,10 +732,7 @@ void RXEndpoint::updateParameters()
 
   if (OPT_HAS_SERVO_OUTPUT)
   {
-    const rx_config_pwm_t *pwmCh = config.GetPwmChannel(luaMappingChannelOut.properties.u.value - 1);
-    setUint8Value(&luaMappingChannelIn, pwmCh->val.inputChannel + 1);
-    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmMode(pwmCh->val.mode));
-    setTextSelectionValue(&luaMappingInverted, pwmCh->val.inverted);
+    loadMappingChannelFields();
   }
 
   if (config.GetModelId() == 255)

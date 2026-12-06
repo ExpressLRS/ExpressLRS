@@ -583,7 +583,8 @@ const HARDWARE_SCHEMA = [
                     {value: 0, label: 'None'},
                     {value: 1, label: 'I2C OLED (SSD1306 128x64)'},
                     {value: 2, label: 'SPI OLED (SSD1306 128x64)'},
-                    {value: 4, label: 'SPI TFT (ST7735 160x80)'}
+                    {value: 4, label: 'SPI TFT (ST7735 160x80)'},
+                    {value: 5, label: 'SPI TFT (ST7735S 160x80)'}
                 ], desc: 'Type of display connected'
             },
             {
@@ -797,12 +798,20 @@ const HARDWARE_SCHEMA = [
                 desc: 'Comma-separated list with one value per PWM pin, in the same order, for how the pin drives its output. 0 = directly. 1 = through a low-side N-channel MOSFET: servo and DShot signals are inverted, 10kHz duty and On/Off are not. 2 = inverted in every mode, the pin is held high while the output is off.'
             },
             {
+                id: 'pwm_failsafe',
+                label: 'PWM failsafe defaults',
+                type: 'array',
+                size: 80,
+                icon: null,
+                desc: 'Comma-separated list of default failsafe positions in microseconds (476-2523), one per PWM pin. Outputs without an entry default to 1500, or 880 for output 3'
+            },
+            {
                 id: 'pwm_out_only',
                 label: 'PWM pins are output-only',
                 type: 'checkbox',
                 icon: null,
                 desc: 'Enable this when the PWM pins are behind output-only buffers such as Schmitt triggers. Input or bidirectional functions like Serial and I2C will be disabled on PWM pins.'
-            },
+            }
         ]
     },
 

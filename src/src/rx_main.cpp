@@ -209,7 +209,7 @@ static uint8_t debugRcvrLinkstatsFhssIdx;
 
 bool BindingModeRequest = false;
 
-extern void setWifiUpdateMode();
+extern void setWifiUpdateModeLinkActive();
 void reconfigureSerial();
 
 uint8_t getLq()
@@ -768,29 +768,36 @@ void ICACHE_RAM_ATTR HWtimerCallbackTock()
 {
     PFDloop.intEvent(micros()); // our internal osc just fired
 
-    if (ExpressLRS_currAirRate_Modparams->numOfSends > 1 && !(OtaNonce % ExpressLRS_currAirRate_Modparams->numOfSends))
+    bool const channelDataComplete = OtaIsChannelDataComplete(ChannelData);
+    if (channelDataComplete)
     {
-        if (LQCalcDVDA.currentIsSet())
+        if (ExpressLRS_currAirRate_Modparams->numOfSends > 1 && !(OtaNonce % ExpressLRS_currAirRate_Modparams->numOfSends))
         {
-            crsfRCFrameAvailable();
-            if (teamraceHasModelMatch)
-                servoNewChannelsAvailable();
+            if (connectionHasModelMatch)
+            {
+                if (LQCalcDVDA.currentIsSet())
+                {
+                    crsfRCFrameAvailable();
+                    if (teamraceHasModelMatch)
+                        servoNewChannelsAvailable();
+                }
+                else
+                {
+                    crsfRCFrameMissed();
+                }
+            }
         }
-        else
+        else if (ExpressLRS_currAirRate_Modparams->numOfSends == 1)
         {
-            crsfRCFrameMissed();
+            if (!LQCalc.currentIsSet())
+            {
+                crsfRCFrameMissed();
+            }
         }
-    }
-    else if (ExpressLRS_currAirRate_Modparams->numOfSends == 1)
-    {
-        if (!LQCalc.currentIsSet())
-        {
-            crsfRCFrameMissed();
-        }
-    }
 
-    // For any serial drivers that need to send on a regular cadence (i.e. CRSF to betaflight)
-    sendImmediateRC();
+        // For any serial drivers that need to send on a regular cadence (i.e. CRSF to betaflight)
+        sendImmediateRC();
+    }
 
     OtaNonce++;
     HandleFHSS();
@@ -1073,7 +1080,12 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
 
     // Will change the packet air rate in loop() if this changes
     ExpressLRS_nextAirRateIndex = proposedRateIdx;
-    updateSwitchModePendingFromOta(otaSync->switchEncMode);
+    const uint8_t switchEncMode = otaSync->switchEncMode | otaSync->switchEncMode12 << 1;
+    // Both bits set is not a valid OtaSwitchMode_e, ignore it
+    if (switchEncMode <= sm12ch)
+    {
+        updateSwitchModePendingFromOta(switchEncMode);
+    }
 
     // Update TLM ratio, should never be TLM_RATIO_STD/DISARMED, the TX calculates the correct value for the RX
     expresslrs_tlm_ratio_e TLMrateIn = (expresslrs_tlm_ratio_e)(otaSync->newTlmRatio + (uint8_t)TLM_RATIO_NO_TLM);
@@ -1251,7 +1263,7 @@ void DataUlReceiveComplete()
         // The MSP packet needs to be ACKed so the TX doesn't
         // keep sending it, so defer the switch to wifi
         deferExecutionMillis(500, []() {
-            setWifiUpdateMode();
+            setWifiUpdateModeLinkActive();
         });
         break;
     case MSP_ELRS_MAVLINK_TLM: // 0xFD
@@ -2204,13 +2216,11 @@ void loop()
 }
 #endif
 
-struct bootloader {
-    uint32_t key;
-    uint32_t reset_type;
-};
-
 void reset_into_bootloader(void)
 {
+    // Safety first, only go to bootloader mode if not connected.
+    if (connectionState == connected) return;
+
     SERIAL_PROTOCOL_TX.println((const char *)&target_name[4]);
     SERIAL_PROTOCOL_TX.flush();
 #if defined(PLATFORM_ESP8266)
