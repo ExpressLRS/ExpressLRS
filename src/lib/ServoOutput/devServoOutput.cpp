@@ -29,6 +29,12 @@ static uint32_t lastUpdate;
 static constexpr uint32_t FAILSAFE_ABS_TIMEOUT_MS = 1000U;
 static constexpr uint32_t DISCONNECTED_UPDATE_MS = 10;
 
+// Input channels (one bit each) the packet mode carried when channel data was last applied.
+// The packet mode itself can not be used while disconnected, because every rate change resets it
+// until the next SYNC packet.
+static uint32_t activeInputChannels;
+static bool activeInputChannelsKnown = false;
+
 typedef void (*servoWrite_fn)(uint8_t ch, uint16_t us);
 
 // Values of the pwm_output_drive hardware option, one per PWM output
@@ -150,11 +156,69 @@ static void servoWrite(uint8_t ch, uint16_t us)
     }
 }
 
+static uint32_t inputChannelsInCurrentMode()
+{
+    uint32_t channels = 0;
+    for (uint8_t ch = 0; ch < CRSF_NUM_CHANNELS; ++ch)
+    {
+        if (OtaIsChannelInCurrentMode(ch))
+        {
+            channels |= 1U << ch;
+        }
+    }
+    return channels;
+}
+
+/**
+ * @brief Record the input channels the packet mode carries, called whenever channel data is applied.
+ * Outputs on input channels the mode no longer carries (e.g. CH16 after reconnecting in 8ch instead
+ * of 16ch mode) are stopped, they would otherwise hold their last pulse for good.
+ */
+static void updateActiveInputChannels()
+{
+    const uint32_t channels = inputChannelsInCurrentMode();
+    const uint32_t dropped = activeInputChannelsKnown ? (activeInputChannels & ~channels) : 0;
+    activeInputChannels = channels;
+    activeInputChannelsKnown = true;
+
+    if (dropped == 0)
+    {
+        return;
+    }
+    for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ++ch)
+    {
+        if (dropped & (1U << config.GetPwmChannel(ch)->val.inputChannel))
+        {
+            servoWrite(ch, 0);
+        }
+    }
+}
+
+/**
+ * @brief Input channels outputs may be driven from
+ * Before any channel data has been applied (e.g. connected without model match), the packet mode
+ * is the best guess
+ */
+static uint32_t activeChannels()
+{
+    return activeInputChannelsKnown ? activeInputChannels : inputChannelsInCurrentMode();
+}
+
 static void servosFailsafe()
 {
+    const uint32_t channels = activeChannels();
+
     for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ++ch)
     {
         const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
+        // Leave outputs alone whose input channel the packet mode does not transmit (e.g. CH16 in 8ch
+        // mode). They never get a value, so a failsafe write would start them and they would then
+        // hold that position for good.
+        if (!(channels & (1U << chConfig->val.inputChannel)))
+        {
+            continue;
+        }
+
         if (chConfig->val.failsafeMode == PWMFAILSAFE_SET_POSITION) {
             // Note: Failsafe values do not respect the inverted flag, failsafe values are absolute
             uint16_t us = chConfig->val.failsafe + US_CHANNEL_VALUE_MIN;
@@ -245,6 +309,8 @@ static void servosUpdate(unsigned long now)
     {
         newChannelsAvailable = false;
         lastUpdate = now;
+        // Channel data is only passed on once the packet mode is settled, so it is reliable here
+        updateActiveInputChannels();
         servoCalcAllChannels(&servoWrite);
     }     /* if newChannelsAvailable */
 
