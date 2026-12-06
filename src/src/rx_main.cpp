@@ -1287,6 +1287,81 @@ void DataUlReceiveComplete()
     DataUlReceiver.Unlock();
 }
 
+/**
+ * @brief Pins for the primary Serial: the target's own serial pins, or else the UART0 pins among the
+ * outputs that are set to Serial. Either of those can be on its own, so a protocol that only needs
+ * one direction leaves the other pin free as an output.
+ */
+static void getSerialPins(int8_t &rxPin, int8_t &txPin)
+{
+    rxPin = GPIO_PIN_RCSIGNAL_RX;
+    txPin = GPIO_PIN_RCSIGNAL_TX;
+    if (rxPin != UNDEF_PIN || txPin != UNDEF_PIN || !OPT_HAS_SERVO_OUTPUT)
+    {
+        return;
+    }
+
+    for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ch++)
+    {
+        if (config.GetPwmChannel(ch)->val.mode != somSerial)
+        {
+            continue;
+        }
+        if (GPIO_PIN_PWM_OUTPUTS[ch] == U0RXD_GPIO_NUM)
+        {
+            rxPin = U0RXD_GPIO_NUM;
+        }
+        else if (GPIO_PIN_PWM_OUTPUTS[ch] == U0TXD_GPIO_NUM)
+        {
+            txPin = U0TXD_GPIO_NUM;
+        }
+    }
+
+#if defined(DEBUG_LOG) || defined(DEBUG_RCVR_LINKSTATS)
+    // Logging needs the TX pin, and the outputs leave both UART0 pins alone in debug builds
+    if (rxPin != UNDEF_PIN || txPin != UNDEF_PIN)
+    {
+        rxPin = U0RXD_GPIO_NUM;
+        txPin = U0TXD_GPIO_NUM;
+    }
+#endif
+}
+
+/**
+ * @brief True if the primary Serial has the pins the configured protocol needs
+ */
+static bool serialHasRequiredPins(int8_t rxPin, int8_t txPin)
+{
+    if (firmwareOptions.is_airport)
+    {
+        return rxPin != UNDEF_PIN || txPin != UNDEF_PIN;
+    }
+
+    switch (config.GetSerialProtocol())
+    {
+        case PROTOCOL_CRSF:
+        case PROTOCOL_INVERTED_CRSF:
+        case PROTOCOL_MAVLINK:
+            // Bidirectional, but either direction alone is still useful
+            return rxPin != UNDEF_PIN || txPin != UNDEF_PIN;
+        case PROTOCOL_GPS:
+        case PROTOCOL_SCORPION_TLM:
+            // RX is required. GPS also uses TX when there is one, to configure the module.
+            return rxPin != UNDEF_PIN;
+        case PROTOCOL_HOTT_TLM:
+#if defined(PLATFORM_ESP32)
+            // Half-duplex on the TX pin
+            return txPin != UNDEF_PIN;
+#else
+            // No pin switching on the ESP8266, TX and RX are joined externally
+            return rxPin != UNDEF_PIN && txPin != UNDEF_PIN;
+#endif
+        default:
+            // Transmit only (SBUS, SUMD, DisplayPort)
+            return txPin != UNDEF_PIN;
+    }
+}
+
 static void setupSerial()
 {
     bool sbusSerialOutput = false;
@@ -1294,8 +1369,17 @@ static void setupSerial()
     bool mavlinkSerialOutput = false;
     bool hottTlmSerial = false;
 
-    if (OPT_CRSF_RCVR_NO_SERIAL)
+    int8_t serialRxPin;
+    int8_t serialTxPin;
+    getSerialPins(serialRxPin, serialTxPin);
+
+    const bool noSerialPins = serialRxPin == UNDEF_PIN && serialTxPin == UNDEF_PIN;
+    if (OPT_CRSF_RCVR_NO_SERIAL || noSerialPins || !serialHasRequiredPins(serialRxPin, serialTxPin))
     {
+        if (!OPT_CRSF_RCVR_NO_SERIAL && !noSerialPins)
+        {
+            DBGLN("Serial protocol %u set without its Serial pin", (unsigned)config.GetSerialProtocol());
+        }
         // For PWM receivers with no serial pins defined, only turn on the Serial port if logging is on
         #if defined(DEBUG_LOG) || defined(DEBUG_RCVR_LINKSTATS)
         #if defined(PLATFORM_ESP32_S3) && !defined(ESP32_S3_USB_JTAG_ENABLED)
@@ -1362,7 +1446,16 @@ static void setupSerial()
         serialConfig = SERIAL_8N2;
     }
 
-    SerialMode mode = (sbusSerialOutput || sumdSerialOutput)  ? SERIAL_TX_ONLY : SERIAL_FULL;
+    // Only claim the pins that are in use, the other one can be an output
+    SerialMode mode = SERIAL_FULL;
+    if (sbusSerialOutput || sumdSerialOutput || serialRxPin == UNDEF_PIN)
+    {
+        mode = SERIAL_TX_ONLY;
+    }
+    else if (serialTxPin == UNDEF_PIN)
+    {
+        mode = SERIAL_RX_ONLY;
+    }
     Serial.begin(serialBaud, serialConfig, mode, -1, invert);
 #elif defined(PLATFORM_ESP32)
     uint32_t serialConfig = SERIAL_8N1;
@@ -1385,7 +1478,9 @@ static void setupSerial()
     #endif
     // ARDUINO_CORE_INVERT_FIX PT2 end
 
-    Serial.begin(serialBaud, serialConfig, GPIO_PIN_RCSIGNAL_RX, GPIO_PIN_RCSIGNAL_TX, invert);
+    // Only one pin may be set, then only that one is claimed (the core only falls back to its default
+    // pins when both are undefined, which getSerialPins() and the check above rule out)
+    Serial.begin(serialBaud, serialConfig, serialRxPin, serialTxPin, invert);
 #endif
 
     if (firmwareOptions.is_airport)
@@ -1411,9 +1506,8 @@ static void setupSerial()
     }
     else if (config.GetSerialProtocol() == PROTOCOL_GPS)
     {
-        // Serial(0) is always assigned in a way that it uses two pins, only Serial1 is allowed to not have both RX/TX
-        const int8_t gpsTxPin = (GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN) ? U0TXD_GPIO_NUM : GPIO_PIN_RCSIGNAL_TX;
-        serialIO = new SerialGPS(SERIAL_PROTOCOL_RX, gpsTxPin);
+        // Without a TX pin the GPS can be read but not configured
+        serialIO = new SerialGPS(SERIAL_PROTOCOL_RX, serialTxPin);
     }
     else if (hottTlmSerial)
     {
