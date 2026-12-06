@@ -122,6 +122,8 @@ typedef enum {
     X(HARDWARE_pwm_outputs_count, "pwm_outputs", COUNT) \
     X(HARDWARE_pwm_output_drive, "pwm_output_drive", ARRAY) \
     X(HARDWARE_pwm_output_drive_count, "pwm_output_drive", COUNT) \
+    X(HARDWARE_pwm_failsafe, "pwm_failsafe", ARRAY) \
+    X(HARDWARE_pwm_failsafe_count, "pwm_failsafe", COUNT) \
     X(HARDWARE_pwm_out_only, "pwm_out_only", BOOL) \
     X(HARDWARE_vbat, "vbat", INT) \
     X(HARDWARE_vbat_offset, "vbat_offset", INT) \

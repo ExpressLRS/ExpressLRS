@@ -132,6 +132,8 @@ typedef enum {
     HARDWARE_pwm_outputs_count,
     HARDWARE_pwm_output_drive,
     HARDWARE_pwm_output_drive_count,
+    HARDWARE_pwm_failsafe,
+    HARDWARE_pwm_failsafe_count,
     HARDWARE_pwm_out_only,
 
     // VBAT
