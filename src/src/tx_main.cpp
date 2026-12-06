@@ -403,7 +403,8 @@ void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
   syncPtr->fhssIndex = FHSSgetCurrIndex();
   syncPtr->nonce = OtaNonce;
   syncPtr->rfRateEnum = get_elrs_airRateConfig(Index)->enum_rate;
-  syncPtr->switchEncMode = SwitchEncMode;
+  syncPtr->switchEncMode = SwitchEncMode & 1;
+  syncPtr->switchEncMode12 = SwitchEncMode >> 1;
   syncPtr->newTlmRatio = newTlmRatio - TLM_RATIO_NO_TLM;
   syncPtr->geminiMode = inGeminiMode();
   syncPtr->otaProtocol = config.GetLinkMode();
@@ -1054,9 +1055,9 @@ void ProcessMSPPacket(uint32_t now, mspPacket_t *packet)
 #endif
 }
 
-void ParseMSPData(uint8_t *buf, uint8_t size)
+static void ParseMSPData(const uint8_t *buf, uint16_t size)
 {
-  for (uint8_t i = 0; i < size; ++i)
+  for (uint16_t i = 0; i < size; ++i)
   {
     if (msp.processReceivedByte(buf[i]))
     {
@@ -1128,6 +1129,13 @@ static void HandleUARTin()
     else
     {
       crsfParser.processBytes(&usbConnector, buf, size);
+    }
+
+    // Modules with the backpack on UART0 share it with USB, so the backpack's replies
+    // (version, head tracking, VTX config) arrive here and never reach the read below
+    if (TxUSB == BackpackOrLogStrm)
+    {
+      ParseMSPData(buf, size);
     }
   }
 

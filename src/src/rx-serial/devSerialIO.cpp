@@ -7,6 +7,7 @@
 #include "config.h"
 #include "crsf_protocol.h"
 #include "device.h"
+#include "devWIFI.h"
 
 #define NO_SERIALIO_INTERVAL 1000
 
@@ -30,7 +31,7 @@ typedef struct devserial_ctx_s {
   void (*reconfigure)();
   uint8_t protocol;
   bool frameAvailable;
-  bool frameMissed ;
+  bool frameMissed;
   connectionState_e lastConnectionState;
   uint8_t lastTeamracePosition;
   teamraceOutputInhibitState_e teamraceOutputInhibitState;
@@ -89,7 +90,7 @@ static int start()
 
 static int event(devserial_ctx_t *ctx)
 {
-    int duration = DURATION_IGNORE;
+    bool restartTimeout = false;
 
     // The serial protocol changed and has been committed to config, replace the SerialIO.
     // timeout() may have stopped itself if the old SerialIO sends RC frames itself, so
@@ -99,7 +100,7 @@ static int event(devserial_ctx_t *ctx)
     {
         ctx->protocol = protocol;
         ctx->reconfigure();
-        duration = DURATION_IMMEDIATELY;
+        restartTimeout = true;
     }
 
     if ((*(ctx->io)) != nullptr)
@@ -113,7 +114,15 @@ static int event(devserial_ctx_t *ctx)
 
     ctx->lastConnectionState = connectionState;
 
-    return duration;
+    if (connectionState == wifiUpdate)
+    {
+        return DURATION_NEVER;
+    }
+    if (restartTimeout || (wifiModeActive && *(ctx->io) != nullptr && (*(ctx->io))->sendImmediateRC()))
+    {
+        return DURATION_IMMEDIATELY;
+    }
+    return DURATION_IGNORE;
 }
 
 static int event0()
@@ -162,11 +171,6 @@ static uint8_t teamraceChannelToConfigValue()
 */
 static bool confirmFrameAvailable(devserial_ctx_t *ctx)
 {
-    if (!ctx->frameAvailable)
-        return false;
-
-    ctx->frameAvailable = false;
-
     // ModelMatch failure always prevents passing the frame on
     if (!connectionHasModelMatch)
         return false;
@@ -229,75 +233,78 @@ static bool confirmFrameAvailable(devserial_ctx_t *ctx)
     return retVal;
 }
 
-static int timeout(devserial_ctx_t *ctx)
+static void copyChannelData(uint32_t *localChannelData)
 {
-    if (*(ctx->io) == nullptr)
-    {
-        return NO_SERIALIO_INTERVAL;
-    }
-
-    // stop callbacks when serial driver wants immediate sends or when doing serial update
-    if ((*(ctx->io))->sendImmediateRC() || connectionState == serialUpdate)
-    {
-        return DURATION_NEVER;
-    }
-
-    /***
-     * TODO: This contains a problem!!
-     * confirmFrameAvailable() is designed to be the thing that determines if RC frames are to be sent out
-     * which includes:
-     *      - No data received to be sent (interpacket delay)
-     *      - Connection does not have model match
-     *      - TeamRace enabled but different position selected
-     * However, the SBUS IO writer doesn't go off new data coming in, it just sends data at a 9ms cadence
-     * and therefore does not respect any of these conditions, relying on the one-off "failsafe" member
-     * modelmatch was addressed in #2211, but resolving the merge conflict here (capnbry) re-breaks it
-     *
-     * Commiting this anyway though to work out a better resolution
-    */
-
-    noInterrupts();
-    bool missed = ctx->frameMissed;
-    ctx->frameMissed = false;
-    interrupts();
-
-    // Verify there is new ChannelData and they should be sent on
-    bool sendChannels = confirmFrameAvailable(ctx);
-
     // Copy the current ChannelData to a local buffer as we don't know how many accesses
     // there will be to each channel slot in the array, and the global buffer may be updated
     // in-between access to each channel slot.
-    WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
     for (unsigned i = 0; i < CRSF_NUM_CHANNELS; i++)
     {
         const uint32_t crsfVal = ChannelData[i];
         localChannelData[i] = (crsfVal == CRSF_CHANNEL_VALUE_UNSET) ? CRSF_CHANNEL_VALUE_EXT_MIN : crsfVal;
     }
+}
+
+// Consume the frame flags and send the channels. Only call this from the path that
+// sends for this driver (the tock for immediate drivers, the timeout for the others),
+// so the other path cannot clear the flags before the frame is sent.
+// The flags are set from ISRs, so callers outside an ISR must pass lockFlags.
+static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool lockFlags)
+{
+    if (lockFlags)
+    {
+        noInterrupts();
+    }
+    const bool missed = ctx->frameMissed;
+    ctx->frameMissed = false;
+    const bool available = ctx->frameAvailable;
+    ctx->frameAvailable = false;
+    if (lockFlags)
+    {
+        interrupts();
+    }
+
+    const bool sendChannels = available && confirmFrameAvailable(ctx);
     return (*(ctx->io))->sendRCFrame(sendChannels, missed, localChannelData);
 }
 
+static bool sendsImmediateRC(devserial_ctx_t *ctx)
+{
+    return *(ctx->io) != nullptr && (*(ctx->io))->sendImmediateRC();
+}
+
+// Called from the tock ISR, so must not re-enable interrupts
 void sendImmediateRC()
 {
-    if (*(serial0.io) != nullptr && (*(serial0.io))->sendImmediateRC() && connectionState != serialUpdate)
+    // HardwareSerial takes a FreeRTOS lock. WiFi keeps the UARTs live,
+    // but moves CRSF output out of the radio timer ISR.
+    if (wifiModeActive || connectionState == serialUpdate)
     {
-        const bool missed = serial0.frameMissed;
-        serial0.frameMissed = false;
+        return;
+    }
 
-        // Verify there is new ChannelData and they should be sent on
-        const bool sendChannels = confirmFrameAvailable(&serial0);
+    const bool sendSerial0 = sendsImmediateRC(&serial0);
+#if defined(PLATFORM_ESP32)
+    const bool sendSerial1 = sendsImmediateRC(&serial1);
+#else
+    constexpr bool sendSerial1 = false;
+#endif
+    if (!sendSerial0 && !sendSerial1)
+    {
+        return;
+    }
 
-        (*(serial0.io))->sendRCFrame(sendChannels, missed, ChannelData);
+    WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
+    copyChannelData(localChannelData);
+
+    if (sendSerial0)
+    {
+        sendRCData(&serial0, localChannelData, false);
     }
 #if defined(PLATFORM_ESP32)
-    if (*(serial1.io) != nullptr && (*(serial1.io))->sendImmediateRC() && connectionState != serialUpdate)
+    if (sendSerial1)
     {
-        const bool missed = serial1.frameMissed;
-        serial1.frameMissed = false;
-
-        // Verify the new channel data should be sent on
-        const bool sendChannels = confirmFrameAvailable(&serial1);
-
-        (*(serial1.io))->sendRCFrame(sendChannels, missed, ChannelData);
+        sendRCData(&serial1, localChannelData, false);
     }
 #endif
 }
@@ -319,15 +326,33 @@ void handleSerialIO()
 #endif
 }
 
+static int timeout(devserial_ctx_t *ctx)
+{
+    if (*(ctx->io) == nullptr)
+    {
+        return NO_SERIALIO_INTERVAL;
+    }
+
+    // stop callbacks when serial driver wants immediate sends outside WiFi mode or during an update
+    if (((*(ctx->io))->sendImmediateRC() && (!wifiModeActive || connectionState == wifiUpdate)) || connectionState == serialUpdate)
+    {
+        return DURATION_NEVER;
+    }
+
+    WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
+    copyChannelData(localChannelData);
+    return sendRCData(ctx, localChannelData, true);
+}
+
 static int timeout0()
 {
-  return timeout(&serial0);
+    return timeout(&serial0);
 }
 
 #if defined(PLATFORM_ESP32)
 static int timeout1()
 {
-  return timeout(&serial1);
+    return timeout(&serial1);
 }
 #endif
 
