@@ -12,10 +12,6 @@
 
 #define RX_HAS_SERIAL1 (GPIO_PIN_SERIAL1_TX != UNDEF_PIN || OPT_HAS_SERVO_OUTPUT)
 
-extern void reconfigureSerial();
-#if defined(PLATFORM_ESP32)
-extern void reconfigureSerial1();
-#endif
 extern bool BindingModeRequest;
 
 extern RXEndpoint crsfReceiver;
@@ -453,18 +449,8 @@ static void luaparamMappingOutputMode(propertiesCommon *item, uint8_t arg)
   const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
   rx_config_pwm_t newPwmCh;
   newPwmCh.raw = config.GetPwmChannel(ch)->raw;
-  uint8_t oldMode = newPwmCh.val.mode;
   newPwmCh.val.mode = sanitizePwmMode(arg);
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
-
-  // Serial RX and TX are set independently, a protocol that only needs one direction leaves the other
-  // pin free as an output. Restart Serial when one of its pins moves to or from Serial.
-  if ((oldMode == somSerial) != (newPwmCh.val.mode == somSerial))
-  {
-    deferExecutionMillis(100, [](){
-      reconfigureSerial();
-    });
-  }
 }
 
 static void luaparamMappingInverted(propertiesCommon *item, uint8_t arg)
@@ -558,11 +544,6 @@ void RXEndpoint::registerParameters()
 {
   registerParameter(&luaSerialProtocol, [](propertiesCommon* item, uint8_t arg){
     config.SetSerialProtocol((eSerialProtocol)arg);
-    if (config.IsModified()) {
-      deferExecutionMillis(100, [](){
-        reconfigureSerial();
-      });
-    }
   });
 
 #if defined(PLATFORM_ESP32)
@@ -570,11 +551,6 @@ void RXEndpoint::registerParameters()
   {
     registerParameter(&luaSerial1Protocol, [](propertiesCommon* item, uint8_t arg){
       config.SetSerial1Protocol((eSerial1Protocol)arg);
-      if (config.IsModified()) {
-        deferExecutionMillis(100, [](){
-          reconfigureSerial1();
-        });
-      }
     });
   }
 #endif
