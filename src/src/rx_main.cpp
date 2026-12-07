@@ -209,7 +209,7 @@ static uint8_t debugRcvrLinkstatsFhssIdx;
 
 bool BindingModeRequest = false;
 
-extern void setWifiUpdateMode();
+extern void setWifiUpdateModeLinkActive();
 void reconfigureSerial();
 
 uint8_t getLq()
@@ -1263,7 +1263,7 @@ void DataUlReceiveComplete()
         // The MSP packet needs to be ACKed so the TX doesn't
         // keep sending it, so defer the switch to wifi
         deferExecutionMillis(500, []() {
-            setWifiUpdateMode();
+            setWifiUpdateModeLinkActive();
         });
         break;
     case MSP_ELRS_MAVLINK_TLM: // 0xFD
@@ -2216,13 +2216,11 @@ void loop()
 }
 #endif
 
-struct bootloader {
-    uint32_t key;
-    uint32_t reset_type;
-};
-
 void reset_into_bootloader(void)
 {
+    // Safety first, only go to bootloader mode if not connected.
+    if (connectionState == connected) return;
+
     SERIAL_PROTOCOL_TX.println((const char *)&target_name[4]);
     SERIAL_PROTOCOL_TX.flush();
 #if defined(PLATFORM_ESP8266)

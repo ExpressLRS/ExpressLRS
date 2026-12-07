@@ -17,6 +17,10 @@
 #endif
 
 #define VBAT_MIN_CRSFRATE 5000      // send VBat telemetry on change but at least every 5000ms
+// Number of consecutive samples on the other side of the noReading threshold
+// before a source changes between connected / not connected. Stops a floating
+// input whose idle reading sits close to the threshold from flapping
+#define VBAT_CONNECT_DEBOUNCE   VBAT_SMOOTH_CNT
 
 typedef uint16_t voltageAnalogStorage_t;
 #if defined(PLATFORM_ESP8266)
@@ -35,6 +39,10 @@ typedef struct {
 
 static MedianAvgFilter<voltageAnalogStorage_t, VBAT_SMOOTH_CNT> voltageSmooth[VOLTAGE_SOURCE_COUNT];
 static bool voltageSourceConnected[VOLTAGE_SOURCE_COUNT];
+static uint8_t voltageSourceDebounce[VOLTAGE_SOURCE_COUNT];   // consecutive samples disagreeing with voltageSourceConnected
+static uint8_t voltageSourceSamples[VOLTAGE_SOURCE_COUNT];    // samples in the filter since connecting, saturates at VBAT_SMOOTH_CNT
+static uint32_t lastTelemSentMs;
+static int32_t lastSourceMilliVolts[VOLTAGE_SOURCE_COUNT];
 static uint8_t vbatUpdateScale;
 static bool calibrationActive;
 uint32_t vbatMilliVolts;
@@ -73,7 +81,8 @@ static bool sourceIsDefined(uint8_t sourceIdx)
 
 static bool sourceHasReading(uint8_t sourceIdx)
 {
-    return sourceIsDefined(sourceIdx) && voltageSourceConnected[sourceIdx];
+    // Only report once the filter holds a full set of samples taken while connected
+    return sourceIsDefined(sourceIdx) && voltageSourceConnected[sourceIdx] && voltageSourceSamples[sourceIdx] >= VBAT_SMOOTH_CNT;
 }
 
 static int32_t adcToMilliVolts(uint8_t sourceIdx, uint32_t adc)
@@ -87,7 +96,10 @@ static int32_t adcToMilliVolts(uint8_t sourceIdx, uint32_t adc)
         return 0;
     }
 
-    return (((int32_t)adc - offset) * 10000) / scale;
+    // A reading below a positive offset (e.g. nothing connected) would be negative,
+    // which wraps to ~65V when sent as an unsigned 16-bit telemetry value
+    int32_t mV = (((int32_t)adc - offset) * 10000) / scale;
+    return mV < 0 ? 0 : mV;
 }
 
 static uint32_t readSmoothedAdc(uint8_t sourceIdx)
@@ -150,8 +162,6 @@ static int start()
 static void reportVbat()
 {
     int32_t sourceMilliVolts[VOLTAGE_SOURCE_COUNT] = {0};
-    static int32_t lastSourceMilliVolts[VOLTAGE_SOURCE_COUNT] = {0};
-    static uint32_t lastTelemSentMs = 0;
     bool triggerPacket = false;
 
     for (uint8_t sourceIdx = 0; sourceIdx < VOLTAGE_SOURCE_COUNT; ++sourceIdx)
@@ -159,16 +169,14 @@ static void reportVbat()
         if (!sourceIsDefined(sourceIdx))
             continue;
 
+        // Sources without a reading report 0, so a disconnect is sent as a change too
         if (sourceHasReading(sourceIdx))
-        {
             sourceMilliVolts[sourceIdx] = adcToMilliVolts(sourceIdx, readSmoothedAdc(sourceIdx));
 
-            if (sourceMilliVolts[sourceIdx] != lastSourceMilliVolts[sourceIdx])
-            {
-                lastSourceMilliVolts[sourceIdx] = sourceMilliVolts[sourceIdx];
-
-                triggerPacket = true;
-            }
+        if (sourceMilliVolts[sourceIdx] != lastSourceMilliVolts[sourceIdx])
+        {
+            lastSourceMilliVolts[sourceIdx] = sourceMilliVolts[sourceIdx];
+            triggerPacket = true;
         }
     }
 
@@ -209,8 +217,6 @@ static void reportVbat()
             crsfRouter.deliverMessageTo(CRSF_ADDRESS_RADIO_TRANSMITTER, &crsfcells.h);
         }
 
-        triggerPacket = false;
-
         lastTelemSentMs = now;
     }
 }
@@ -228,7 +234,24 @@ static int timeout()
 
         uint32_t adc = analogRead(hardware_pin(voltageSources[sourceIdx].hardwarePin));
         int noReadingThreshold = hardware_int(voltageSources[sourceIdx].noReading);
-        voltageSourceConnected[sourceIdx] = (noReadingThreshold < 0) || (adc > (uint32_t)noReadingThreshold);
+        bool aboveThreshold = (noReadingThreshold < 0) || (adc > (uint32_t)noReadingThreshold);
+
+        if (aboveThreshold == voltageSourceConnected[sourceIdx])
+        {
+            voltageSourceDebounce[sourceIdx] = 0;
+        }
+        // No threshold configured: always connected, no need to debounce
+        else if (noReadingThreshold < 0 || ++voltageSourceDebounce[sourceIdx] >= VBAT_CONNECT_DEBOUNCE)
+        {
+            voltageSourceDebounce[sourceIdx] = 0;
+            voltageSourceConnected[sourceIdx] = aboveThreshold;
+            // Start from an empty filter so a new reading never mixes in old samples
+            voltageSmooth[sourceIdx].clear();
+            voltageSourceSamples[sourceIdx] = 0;
+            // Report a disconnect straight away (as 0V)
+            if (!aboveThreshold)
+                shouldReport = true;
+        }
 
 #if defined(PLATFORM_ESP32) && defined(DEBUG_VBAT_ADC)
         // When doing DEBUG_VBAT_ADC, every value is adjusted (for logging)
@@ -238,11 +261,19 @@ static int timeout()
         DBGLN("$ADC,%u,%u", sourceIdx, adc);
 #endif
 
-        if (voltageSourceConnected[sourceIdx] && voltageSmooth[sourceIdx].add(adc) == 0)
-            shouldReport = true;
+        if (voltageSourceConnected[sourceIdx])
+        {
+            if (voltageSourceSamples[sourceIdx] < VBAT_SMOOTH_CNT)
+                ++voltageSourceSamples[sourceIdx];
+            if (voltageSmooth[sourceIdx].add(adc) == 0)
+                shouldReport = true;
+        }
     }
 
-    if (shouldReport && connectionState == connected)
+    // The minimum rate is checked here, not only when a filter completes, so it
+    // still holds when no source currently has a reading
+    if (connectionState == connected
+        && (shouldReport || (millis() - lastTelemSentMs >= VBAT_MIN_CRSFRATE)))
         reportVbat();
 
     return VBAT_SAMPLE_INTERVAL * vbatUpdateScale;
