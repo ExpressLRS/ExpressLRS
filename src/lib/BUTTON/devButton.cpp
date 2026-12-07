@@ -7,6 +7,7 @@
 
 static Button button1;
 static Button button2;
+static bool button1Released;
 
 // only check every second if the device is in-use, i.e. RX connected, or TX is armed
 static constexpr int MS_IN_USE = 1000;
@@ -29,6 +30,11 @@ static ButtonAction_fn actions[ACTION_LAST] = { nullptr };
 void registerButtonFunction(action_e action, ButtonAction_fn function)
 {
     actions[action] = function;
+}
+
+void buttonReleasePin()
+{
+    button1Released = true;
 }
 
 size_t button_GetActionCnt()
@@ -102,7 +108,7 @@ static int event()
 static int timeout()
 {
     int timeout = DURATION_NEVER;
-    if (GPIO_PIN_BUTTON != UNDEF_PIN)
+    if (GPIO_PIN_BUTTON != UNDEF_PIN && !button1Released)
     {
         timeout = button1.update();
     }
