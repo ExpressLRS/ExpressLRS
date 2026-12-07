@@ -9,6 +9,7 @@
 #include <LittleFS.h>
 
 #include "common.h"
+#include "devWIFI.h"
 #include "logging.h"
 
 #if defined(TARGET_TX)
@@ -59,6 +60,7 @@ static void WebUploadLR1121DataHandler(const AsyncWebServerRequest *request, con
 #if defined(TARGET_TX)
         WifiJoystick::StopJoystickService();
 #endif
+        stopRadioForWifi();
         const uint32_t expectedFilesize = request->header("X-FileSize").toInt();
         const uint32_t updatingRadio = request->header("X-Radio").toInt();
         DBGLN("Update: '%s' size %u on radio %d", filename.c_str(), expectedFilesize, updatingRadio);
@@ -83,6 +85,8 @@ static void GetLR1121Status(AsyncWebServerRequest *request)
 {
     const auto response = new AsyncJsonResponse();
     const JsonObject json = response->getRoot();
+    // Resetting the radio to read its version would break a running link
+    stopRadioForWifi();
     hal.end();
     hal.init();
     hal.reset();

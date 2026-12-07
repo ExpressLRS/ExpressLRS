@@ -7,12 +7,15 @@
 #include "config.h"
 #include "crsf_protocol.h"
 #include "device.h"
+#include "devWIFI.h"
 
 #define NO_SERIALIO_INTERVAL 1000
 
 extern SerialIO *serialIO;
+extern void reconfigureSerial();
 #if defined(PLATFORM_ESP32)
 extern SerialIO *serial1IO;
+extern void reconfigureSerial1();
 #endif
 
 enum teamraceOutputInhibitState_e {
@@ -24,6 +27,9 @@ enum teamraceOutputInhibitState_e {
 
 typedef struct devserial_ctx_s {
   SerialIO **io;
+  uint8_t (*getProtocol)();
+  void (*reconfigure)();
+  uint8_t protocol;
   bool frameAvailable;
   bool frameMissed;
   connectionState_e lastConnectionState;
@@ -52,12 +58,30 @@ void ICACHE_RAM_ATTR crsfRCFrameMissed()
 #endif
 }
 
+static uint8_t getSerial0Protocol()
+{
+    return config.GetSerialProtocol();
+}
+
+#if defined(PLATFORM_ESP32)
+static uint8_t getSerial1Protocol()
+{
+    return config.GetSerial1Protocol();
+}
+#endif
+
 static int start()
 {
     serial0.io = &serialIO;
+    serial0.getProtocol = getSerial0Protocol;
+    serial0.reconfigure = reconfigureSerial;
+    serial0.protocol = getSerial0Protocol();
     serial0.lastConnectionState = disconnected;
 #if defined(PLATFORM_ESP32)
     serial1.io = &serial1IO;
+    serial1.getProtocol = getSerial1Protocol;
+    serial1.reconfigure = reconfigureSerial1;
+    serial1.protocol = getSerial1Protocol();
     serial1.lastConnectionState = disconnected;
 #endif
 
@@ -66,6 +90,19 @@ static int start()
 
 static int event(devserial_ctx_t *ctx)
 {
+    bool restartTimeout = false;
+
+    // The serial protocol changed and has been committed to config, replace the SerialIO.
+    // timeout() may have stopped itself if the old SerialIO sends RC frames itself, so
+    // restart it for the new one
+    const uint8_t protocol = ctx->getProtocol();
+    if (ctx->protocol != protocol)
+    {
+        ctx->protocol = protocol;
+        ctx->reconfigure();
+        restartTimeout = true;
+    }
+
     if ((*(ctx->io)) != nullptr)
     {
         if (ctx->lastConnectionState != connectionState)
@@ -77,6 +114,14 @@ static int event(devserial_ctx_t *ctx)
 
     ctx->lastConnectionState = connectionState;
 
+    if (connectionState == wifiUpdate)
+    {
+        return DURATION_NEVER;
+    }
+    if (restartTimeout || (wifiModeActive && *(ctx->io) != nullptr && (*(ctx->io))->sendImmediateRC()))
+    {
+        return DURATION_IMMEDIATELY;
+    }
     return DURATION_IGNORE;
 }
 
@@ -231,7 +276,9 @@ static bool sendsImmediateRC(devserial_ctx_t *ctx)
 // Called from the tock ISR, so must not re-enable interrupts
 void sendImmediateRC()
 {
-    if (connectionState == serialUpdate)
+    // HardwareSerial takes a FreeRTOS lock. WiFi keeps the UARTs live,
+    // but moves CRSF output out of the radio timer ISR.
+    if (wifiModeActive || connectionState == serialUpdate)
     {
         return;
     }
@@ -286,8 +333,8 @@ static int timeout(devserial_ctx_t *ctx)
         return NO_SERIALIO_INTERVAL;
     }
 
-    // stop callbacks when serial driver wants immediate sends or when doing serial update
-    if ((*(ctx->io))->sendImmediateRC() || connectionState == serialUpdate)
+    // stop callbacks when serial driver wants immediate sends outside WiFi mode or during an update
+    if (((*(ctx->io))->sendImmediateRC() && (!wifiModeActive || connectionState == wifiUpdate)) || connectionState == serialUpdate)
     {
         return DURATION_NEVER;
     }
@@ -314,7 +361,7 @@ device_t Serial0_device = {
     .start = start,
     .event = event0,
     .timeout = timeout0,
-    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED
+    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE
 };
 
 #if defined(PLATFORM_ESP32)
@@ -323,7 +370,7 @@ device_t Serial1_device = {
     .start = start,
     .event = event1,
     .timeout = timeout1,
-    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED
+    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE
 };
 #endif
 
