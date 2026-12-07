@@ -1548,7 +1548,6 @@ static void serialShutdown()
         serialMavlink = nullptr;
         delete serialIO;
         serialIO = nullptr;
-        serialMavlink = nullptr;
     }
 }
 
