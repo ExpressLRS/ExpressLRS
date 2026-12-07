@@ -81,6 +81,18 @@ static bool commitInProgress = false;
 LQCALC<100> LqTQly;
 
 volatile bool busyTransmitting;
+#if defined(Regulatory_Domain_EU_CE_2400)
+// Set when LBT skips sending a packet, until its deferred TXdone has run. Only the main loop runs it.
+static volatile bool lbtTxDonePending;
+static void LbtSkippedTxDone()
+{
+  if (lbtTxDonePending)
+  {
+    lbtTxDonePending = false;
+    Radio.TXdoneCallback();
+  }
+}
+#endif
 static volatile bool ModelUpdatePending;
 
 uint8_t MSPDataPackage[5];
@@ -636,7 +648,8 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   {
     // No packet will be sent due to LBT.
     // Defer TXdoneCallback() to prepare for TLM when the IRQ is normally triggered.
-    deferExecutionMicros(ExpressLRS_currAirRate_RFperfParams->TOA, Radio.TXdoneCallback);
+    lbtTxDonePending = true;
+    deferExecutionMicros(ExpressLRS_currAirRate_RFperfParams->TOA, LbtSkippedTxDone);
   }
   else
 #endif
@@ -804,14 +817,21 @@ static void ConfigChangeCommit()
 
 /***
  * @brief Wait for the packet in flight to finish. When LBT blocks a packet, its TXdone is
- * deferred to the main loop, which is the caller, so deferred functions must run while waiting
- * or busyTransmitting never clears
+ * deferred to the main loop, so if the main loop is the caller, run that TXdone here instead
+ * or busyTransmitting never clears. Other callers (devices on core 0) just wait for the loop.
  */
 static void WaitForTransmitComplete()
 {
   while (busyTransmitting)
   {
-    executeDeferredFunction(micros());
+#if defined(Regulatory_Domain_EU_CE_2400)
+#if defined(PLATFORM_ESP32)
+    if (xPortGetCoreID() == ARDUINO_RUNNING_CORE)
+#endif
+    {
+      LbtSkippedTxDone();
+    }
+#endif
   }
 }
 
