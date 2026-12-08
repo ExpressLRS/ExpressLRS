@@ -81,6 +81,18 @@ static bool commitInProgress = false;
 LQCALC<100> LqTQly;
 
 volatile bool busyTransmitting;
+#if defined(Regulatory_Domain_EU_CE_2400)
+// Set when LBT skips sending a packet, until its deferred TXdone has run. Only the main loop runs it.
+static volatile bool lbtTxDonePending;
+static void LbtSkippedTxDone()
+{
+  if (lbtTxDonePending)
+  {
+    lbtTxDonePending = false;
+    Radio.TXdoneCallback();
+  }
+}
+#endif
 static volatile bool ModelUpdatePending;
 
 uint8_t MSPDataPackage[5];
@@ -637,7 +649,8 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   {
     // No packet will be sent due to LBT.
     // Defer TXdoneCallback() to prepare for TLM when the IRQ is normally triggered.
-    deferExecutionMicros(ExpressLRS_currAirRate_RFperfParams->TOA, Radio.TXdoneCallback);
+    lbtTxDonePending = true;
+    deferExecutionMicros(ExpressLRS_currAirRate_RFperfParams->TOA, LbtSkippedTxDone);
   }
   else
 #endif
@@ -803,6 +816,26 @@ static void ConfigChangeCommit()
   devicesTriggerEvent(changes);
 }
 
+/***
+ * @brief Wait for the packet in flight to finish. When LBT blocks a packet, its TXdone is
+ * deferred to the main loop, so if the main loop is the caller, run that TXdone here instead
+ * or busyTransmitting never clears. Other callers (devices on core 0) just wait for the loop.
+ */
+static void WaitForTransmitComplete()
+{
+  while (busyTransmitting)
+  {
+#if defined(Regulatory_Domain_EU_CE_2400)
+#if defined(PLATFORM_ESP32)
+    if (xPortGetCoreID() == ARDUINO_RUNNING_CORE)
+#endif
+    {
+      LbtSkippedTxDone();
+    }
+#endif
+  }
+}
+
 static void CheckConfigChangePending()
 {
   if (config.IsModified() || ModelUpdatePending)
@@ -812,7 +845,7 @@ static void CheckConfigChangePending()
       return;
 
     // wait until no longer transmitting
-    while (busyTransmitting);
+    WaitForTransmitComplete();
     // Set the commitInProgress flag to prevent any other RF SPI traffic during the commit from RX or scheduled TX
     commitInProgress = true;
     // If telemetry expected in the next interval, the radio was in RX mode
@@ -982,7 +1015,7 @@ static void EnterBindingMode()
 
   // Disable the TX timer and wait for any TX to complete
   hwTimer::stop();
-  while (busyTransmitting);
+  WaitForTransmitComplete();
 
   // Queue up sending the Master UID as MSP packets
   SendUIDOverMSP();

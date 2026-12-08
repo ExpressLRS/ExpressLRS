@@ -170,6 +170,8 @@ bool doStartTimer = false;
 ///////////////////////////////////////////////
 
 static bool alreadyTLMresp = false;
+// The serial protocol in use before the TX switched us to MAVLink, restored when it switches back
+static eSerialProtocol protocolBeforeMavlink = PROTOCOL_CRSF;
 
 //////////////////////////////////////////////////////////////
 
@@ -210,7 +212,6 @@ static uint8_t debugRcvrLinkstatsFhssIdx;
 bool BindingModeRequest = false;
 
 extern void setWifiUpdateModeLinkActive();
-void reconfigureSerial();
 
 uint8_t getLq()
 {
@@ -1058,19 +1059,15 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
 
     if (otaSync->otaProtocol == TX_MAVLINK_MODE)
     {
+        if (config.GetSerialProtocol() != PROTOCOL_MAVLINK)
+        {
+            protocolBeforeMavlink = config.GetSerialProtocol();
+        }
         config.SetSerialProtocol(PROTOCOL_MAVLINK);
     }
     else if (config.GetSerialProtocol() == PROTOCOL_MAVLINK)
     {
-        config.SetSerialProtocol(PROTOCOL_CRSF);
-    }
-
-    // Check if otaProtocol has been updated.
-    if (config.IsModified())
-    {
-        deferExecutionMillis(100, [](){
-            reconfigureSerial();
-        });
+        config.SetSerialProtocol(protocolBeforeMavlink);
     }
 
     if (isDualRadio())
@@ -1478,7 +1475,40 @@ static void setupSerial1()
         }
     }
 
-    switch(config.GetSerial1Protocol())
+    // Do not start a protocol without the pin it needs. Serial1.begin() with both pins negative makes
+    // the ESP32 core use its default UART1 pins, which are radio or PA pins on some targets
+    // (e.g. ER12/ER16: GPIO15/16 are the radio MISO/MOSI), and the half-duplex protocols fall back
+    // to the Serial (UART0) TX pin when they get no Serial2 TX pin.
+    const eSerial1Protocol protocol = config.GetSerial1Protocol();
+    bool hasRequiredPins;
+    switch (protocol)
+    {
+        case PROTOCOL_SERIAL1_OFF:
+            hasRequiredPins = true;
+            break;
+        case PROTOCOL_SERIAL1_CRSF:
+        case PROTOCOL_SERIAL1_INVERTED_CRSF:
+            // Bidirectional, but either direction alone is still useful
+            hasRequiredPins = serial1TXpin != UNDEF_PIN || serial1RXpin != UNDEF_PIN;
+            break;
+        case PROTOCOL_SERIAL1_GPS:
+        case PROTOCOL_SERIAL1_SCORPION_TLM:
+            // RX is required. GPS also uses TX when assigned, to configure the module (UBX, baud, rate),
+            // but detects baud rate and NMEA/UBX by listening alone. Scorpion only receives.
+            hasRequiredPins = serial1RXpin != UNDEF_PIN;
+            break;
+        default:
+            // Transmit only (SBUS, SUMD, DisplayPort) or half-duplex on the TX pin (HoTT, Tramp, SmartAudio)
+            hasRequiredPins = serial1TXpin != UNDEF_PIN;
+            break;
+    }
+    if (!hasRequiredPins)
+    {
+        DBGLN("Serial2 protocol %u set without its Serial2 pin", (unsigned)protocol);
+        return;
+    }
+
+    switch(protocol)
     {
         case PROTOCOL_SERIAL1_OFF:
             break;
@@ -1520,13 +1550,9 @@ static void setupSerial1()
             serial1IO = new SerialDisplayport(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
             break;
         case PROTOCOL_SERIAL1_GPS:
-            // Without an RX pin there is nothing to listen to, and without a TX pin (or with it
-            // shared with RX) the GPS can be read but not configured
-            if (serial1RXpin != UNDEF_PIN)
-            {
-                Serial1.begin(115200, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
-                serial1IO = new SerialGPS(SERIAL1_PROTOCOL_TX, serial1TXpin == serial1RXpin ? UNDEF_PIN : serial1TXpin);
-            }
+            // Without a TX pin (or with it shared with RX) the GPS can be read but not configured
+            Serial1.begin(115200, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
+            serial1IO = new SerialGPS(SERIAL1_PROTOCOL_TX, serial1TXpin == serial1RXpin ? UNDEF_PIN : serial1TXpin);
             break;
         case PROTOCOL_SERIAL1_SCORPION_TLM:
             Serial1.begin(38400, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
@@ -1551,9 +1577,9 @@ static void serialShutdown()
     if(serialIO != nullptr)
     {
         Serial.end();
+        serialMavlink = nullptr;
         delete serialIO;
         serialIO = nullptr;
-        serialMavlink = nullptr;
     }
 }
 

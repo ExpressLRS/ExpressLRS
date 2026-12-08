@@ -15,6 +15,17 @@ constexpr auto SUMD_CALLBACK_INTERVAL_MS = 10;
 
 uint32_t SerialSUMD::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData)
 {
+    // Like SBUS and PWM, send nothing before the first link, so the flight
+    // controller sees no receiver rather than valid-flagged made-up values
+    if (!linkSeen)
+    {
+        if (connectionState != connected)
+        {
+            return SUMD_CALLBACK_INTERVAL_MS;
+        }
+        linkSeen = true;
+    }
+
     const bool effectivelyFailsafed = failsafe || !connectionHasModelMatch || !teamraceHasModelMatch;
     if (effectivelyFailsafed)
     {
