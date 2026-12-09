@@ -85,6 +85,18 @@ static bool commitInProgress = false;
 LQCALC<100> LqTQly;
 
 volatile bool busyTransmitting;
+#if defined(Regulatory_Domain_EU_CE_2400)
+// Set when LBT skips sending a packet, until its deferred TXdone has run. Only the main loop runs it.
+static volatile bool lbtTxDonePending;
+static void LbtSkippedTxDone()
+{
+  if (lbtTxDonePending)
+  {
+    lbtTxDonePending = false;
+    Radio.TXdoneCallback();
+  }
+}
+#endif
 static volatile bool ModelUpdatePending;
 
 uint8_t MSPDataPackage[5];
@@ -407,7 +419,8 @@ void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
   syncPtr->fhssIndex = FHSSgetCurrIndex();
   syncPtr->nonce = OtaNonce;
   syncPtr->rfRateEnum = get_elrs_airRateConfig(Index)->enum_rate;
-  syncPtr->switchEncMode = SwitchEncMode;
+  syncPtr->switchEncMode = SwitchEncMode & 1;
+  syncPtr->switchEncMode12 = SwitchEncMode >> 1;
   syncPtr->newTlmRatio = newTlmRatio - TLM_RATIO_NO_TLM;
   syncPtr->geminiMode = inGeminiMode();
   syncPtr->otaProtocol = config.GetLinkMode();
@@ -640,7 +653,8 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   {
     // No packet will be sent due to LBT.
     // Defer TXdoneCallback() to prepare for TLM when the IRQ is normally triggered.
-    deferExecutionMicros(ExpressLRS_currAirRate_RFperfParams->TOA, Radio.TXdoneCallback);
+    lbtTxDonePending = true;
+    deferExecutionMicros(ExpressLRS_currAirRate_RFperfParams->TOA, LbtSkippedTxDone);
   }
   else
 #endif
@@ -806,6 +820,26 @@ static void ConfigChangeCommit()
   devicesTriggerEvent(changes);
 }
 
+/***
+ * @brief Wait for the packet in flight to finish. When LBT blocks a packet, its TXdone is
+ * deferred to the main loop, so if the main loop is the caller, run that TXdone here instead
+ * or busyTransmitting never clears. Other callers (devices on core 0) just wait for the loop.
+ */
+static void WaitForTransmitComplete()
+{
+  while (busyTransmitting)
+  {
+#if defined(Regulatory_Domain_EU_CE_2400)
+#if defined(PLATFORM_ESP32)
+    if (xPortGetCoreID() == ARDUINO_RUNNING_CORE)
+#endif
+    {
+      LbtSkippedTxDone();
+    }
+#endif
+  }
+}
+
 static void CheckConfigChangePending()
 {
   if (config.IsModified() || ModelUpdatePending)
@@ -815,7 +849,7 @@ static void CheckConfigChangePending()
       return;
 
     // wait until no longer transmitting
-    while (busyTransmitting);
+    WaitForTransmitComplete();
     // Set the commitInProgress flag to prevent any other RF SPI traffic during the commit from RX or scheduled TX
     commitInProgress = true;
     // If telemetry expected in the next interval, the radio was in RX mode
@@ -1028,7 +1062,7 @@ static void EnterLoRaBindingMode()
 
   // Disable the TX timer and wait for any TX to complete
   hwTimer::stop();
-  while (busyTransmitting);
+  WaitForTransmitComplete();
 
   // Queue up sending the Master UID as MSP packets
   SendUIDOverMSP();
@@ -1104,9 +1138,9 @@ void ProcessMSPPacket(uint32_t now, mspPacket_t *packet)
 #endif
 }
 
-void ParseMSPData(uint8_t *buf, uint8_t size)
+static void ParseMSPData(const uint8_t *buf, uint16_t size)
 {
-  for (uint8_t i = 0; i < size; ++i)
+  for (uint16_t i = 0; i < size; ++i)
   {
     if (msp.processReceivedByte(buf[i]))
     {
@@ -1178,6 +1212,13 @@ static void HandleUARTin()
     else
     {
       crsfParser.processBytes(&usbConnector, buf, size);
+    }
+
+    // Modules with the backpack on UART0 share it with USB, so the backpack's replies
+    // (version, head tracking, VTX config) arrive here and never reach the read below
+    if (TxUSB == BackpackOrLogStrm)
+    {
+      ParseMSPData(buf, size);
     }
   }
 
@@ -1583,7 +1624,9 @@ void loop()
     checkSendLinkStatsToHandset(now);
     if (DataDlReceiver.HasFinishedData())
     {
-      if (CRSFinBuffer[0] == CRSF_ADDRESS_USB)
+      // the length byte comes off the air, drop data that would not be inside CRSFinBuffer
+      const bool validLength = crsfFrameFitsBuffer(CRSFinBuffer, sizeof(CRSFinBuffer));
+      if (validLength && CRSFinBuffer[0] == CRSF_ADDRESS_USB)
       {
         if (config.GetLinkMode() == TX_MAVLINK_MODE)
         {
@@ -1599,7 +1642,10 @@ void loop()
           }
         }
       }
-      else
+      // a CRSF frame has at least a type and crc. RC channels only come from the handset, TXModuleEndpoint would
+      // take channels received from the RX (or anything sending on the downlink) as stick input
+      else if (validLength && CRSFinBuffer[CRSF_TELEMETRY_LENGTH_INDEX] >= 2
+               && ((crsf_header_t *)CRSFinBuffer)->type != CRSF_FRAMETYPE_RC_CHANNELS_PACKED)
       {
         // Send all other tlm to CRSF router
         crsfRouter.processMessage(&otaConnector, (crsf_header_t *)CRSFinBuffer);

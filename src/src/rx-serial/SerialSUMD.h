@@ -12,5 +12,6 @@ public:
 
 private:
     Crc2Byte crc2Byte {};
+    bool linkSeen = false; // nothing is sent until the first link, as there is no position to hold
     void processBytes(uint8_t *bytes, uint16_t size) override {};
 };

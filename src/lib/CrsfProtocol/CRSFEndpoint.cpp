@@ -317,23 +317,24 @@ void CRSFEndpoint::parameterUpdateReq(const crsf_addr_e origin, const uint8_t pa
         {
             uint8_t *argBytes = (uint8_t*)payload;
             int32_t arg = 0;
-            switch (parameter->type)
+            const uint8_t dataType = parameter->type & CRSF_FIELD_TYPE_MASK;
+            switch (dataType)
             {
                 case CRSF_UINT32:
                 case CRSF_INT32:
                     arg = (argBytes[0] << 24) | (argBytes[1] << 16) | (argBytes[2] << 8) | argBytes[3];
-                    if (parameter->type == CRSF_INT32) arg = (int32_t)arg;
+                    if (dataType == CRSF_INT32) arg = (int32_t)arg;
                     break;
                 case CRSF_UINT16:
                 case CRSF_INT16:
                     arg = (argBytes[0] << 8) | argBytes[1];
-                    if (parameter->type == CRSF_INT16) arg = (int16_t)arg;
+                    if (dataType == CRSF_INT16) arg = (int16_t)arg;
                     break;
                 case CRSF_UINT8:
                 case CRSF_INT8:
                 default:
                     arg = argBytes[0];
-                    if (parameter->type == CRSF_INT8) arg = (int8_t)arg;
+                    if (dataType == CRSF_INT8) arg = (int8_t)arg;
                     break;
             }
             DBGLN("Set parameter [%s]=%u", parameter->name, arg);

@@ -5,13 +5,14 @@
 class RXEndpoint final : public RxTxEndpoint {
 public:
     RXEndpoint();
-    bool handleRaw(const crsf_header_t *message) override;
+    bool handleRaw(const CRSFConnector *connector, const crsf_header_t *message) override;
     void handleMessage(const crsf_header_t *message) override;
 
     void registerParameters() override;
     void updateParameters() override;
 
 private:
+    void loadMappingChannelFields();
     void luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg);
     void luaparamSetFailsafe(propertiesCommon *item, uint8_t arg);
 };
