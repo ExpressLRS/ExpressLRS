@@ -167,6 +167,9 @@ static void ModelV7toV8(v7_model_config_t const * const v7, model_config_t * con
 TxConfig::TxConfig() :
     BindphraseConfigurable(), m_model(m_config.model_config)
 {
+#if defined(PLATFORM_ESP8285)
+    m_eeprom.Begin();
+#endif
 }
 
 #if defined(PLATFORM_ESP32)
