@@ -128,6 +128,9 @@ uint32_t serialBaud;
 #endif
 
 SerialIO *serialIO = nullptr;
+// serialIO when it is a SerialMavlink, else nullptr. The TX can switch the protocol to MAVLink on a
+// receiver with no serial port (serialIO is then a SerialNOOP), so casting serialIO is not safe
+static SerialMavlink *serialMavlink = nullptr;
 
 #define SERIAL_PROTOCOL_RX Serial
 #define SERIAL1_PROTOCOL_RX Serial1
@@ -167,6 +170,8 @@ bool doStartTimer = false;
 ///////////////////////////////////////////////
 
 static bool alreadyTLMresp = false;
+// The serial protocol in use before the TX switched us to MAVLink, restored when it switches back
+static eSerialProtocol protocolBeforeMavlink = PROTOCOL_CRSF;
 
 //////////////////////////////////////////////////////////////
 
@@ -206,8 +211,7 @@ static uint8_t debugRcvrLinkstatsFhssIdx;
 
 bool BindingModeRequest = false;
 
-extern void setWifiUpdateMode();
-void reconfigureSerial();
+extern void setWifiUpdateModeLinkActive();
 
 uint8_t getLq()
 {
@@ -773,29 +777,36 @@ void ICACHE_RAM_ATTR HWtimerCallbackTock()
 {
     PFDloop.intEvent(micros()); // our internal osc just fired
 
-    if (ExpressLRS_currAirRate_Modparams->numOfSends > 1 && !(OtaNonce % ExpressLRS_currAirRate_Modparams->numOfSends))
+    bool const channelDataComplete = OtaIsChannelDataComplete(ChannelData);
+    if (channelDataComplete)
     {
-        if (LQCalcDVDA.currentIsSet())
+        if (ExpressLRS_currAirRate_Modparams->numOfSends > 1 && !(OtaNonce % ExpressLRS_currAirRate_Modparams->numOfSends))
         {
-            crsfRCFrameAvailable();
-            if (teamraceHasModelMatch)
-                servoNewChannelsAvailable();
+            if (connectionHasModelMatch)
+            {
+                if (LQCalcDVDA.currentIsSet())
+                {
+                    crsfRCFrameAvailable();
+                    if (teamraceHasModelMatch)
+                        servoNewChannelsAvailable();
+                }
+                else
+                {
+                    crsfRCFrameMissed();
+                }
+            }
         }
-        else
+        else if (ExpressLRS_currAirRate_Modparams->numOfSends == 1)
         {
-            crsfRCFrameMissed();
+            if (!LQCalc.currentIsSet())
+            {
+                crsfRCFrameMissed();
+            }
         }
-    }
-    else if (ExpressLRS_currAirRate_Modparams->numOfSends == 1)
-    {
-        if (!LQCalc.currentIsSet())
-        {
-            crsfRCFrameMissed();
-        }
-    }
 
-    // For any serial drivers that need to send on a regular cadence (i.e. CRSF to betaflight)
-    sendImmediateRC();
+        // For any serial drivers that need to send on a regular cadence (i.e. CRSF to betaflight)
+        sendImmediateRC();
+    }
 
     OtaNonce++;
     HandleFHSS();
@@ -1056,19 +1067,15 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
 
     if (otaSync->otaProtocol == TX_MAVLINK_MODE)
     {
+        if (config.GetSerialProtocol() != PROTOCOL_MAVLINK)
+        {
+            protocolBeforeMavlink = config.GetSerialProtocol();
+        }
         config.SetSerialProtocol(PROTOCOL_MAVLINK);
     }
     else if (config.GetSerialProtocol() == PROTOCOL_MAVLINK)
     {
-        config.SetSerialProtocol(PROTOCOL_CRSF);
-    }
-
-    // Check if otaProtocol has been updated.
-    if (config.IsModified())
-    {
-        deferExecutionMillis(100, [](){
-            reconfigureSerial();
-        });
+        config.SetSerialProtocol(protocolBeforeMavlink);
     }
 
     if (isDualRadio())
@@ -1078,7 +1085,12 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
 
     // Will change the packet air rate in loop() if this changes
     ExpressLRS_nextAirRateIndex = proposedRateIdx;
-    updateSwitchModePendingFromOta(otaSync->switchEncMode);
+    const uint8_t switchEncMode = otaSync->switchEncMode | otaSync->switchEncMode12 << 1;
+    // Both bits set is not a valid OtaSwitchMode_e, ignore it
+    if (switchEncMode <= sm12ch)
+    {
+        updateSwitchModePendingFromOta(switchEncMode);
+    }
 
     // Update TLM ratio, should never be TLM_RATIO_STD/DISARMED, the TX calculates the correct value for the RX
     expresslrs_tlm_ratio_e TLMrateIn = (expresslrs_tlm_ratio_e)(otaSync->newTlmRatio + (uint8_t)TLM_RATIO_NO_TLM);
@@ -1257,20 +1269,24 @@ void DataUlReceiveComplete()
         // The MSP packet needs to be ACKed so the TX doesn't
         // keep sending it, so defer the switch to wifi
         deferExecutionMillis(500, []() {
-            setWifiUpdateMode();
+            setWifiUpdateModeLinkActive();
         });
         break;
     case MSP_ELRS_MAVLINK_TLM: // 0xFD
-        // raw mavlink data
-        if (config.GetSerialProtocol() == PROTOCOL_MAVLINK)
+        // raw mavlink data, [1] is the byte count
+        if (!firmwareOptions.is_airport && serialMavlink != nullptr && crsfFrameFitsBuffer(DataUlBuffer, sizeof(DataUlBuffer)))
         {
-            ((SerialMavlink *)serialIO)->forwardMessage(DataUlBuffer);
+            serialMavlink->forwardMessage(DataUlBuffer);
         }
         break;
     default:
         //handle received CRSF package
         const auto receivedHeader = (crsf_header_t *) DataUlBuffer;
-        crsfRouter.processMessage(&otaConnector, receivedHeader);
+        // the frame size comes off the air, the frame must at least have a type and crc and fit the buffer
+        if (receivedHeader->frame_size >= 2 && crsfFrameFitsBuffer(DataUlBuffer, sizeof(DataUlBuffer)))
+        {
+            crsfRouter.processMessage(&otaConnector, receivedHeader);
+        }
 
     }
 
@@ -1392,7 +1408,8 @@ static void setupSerial()
     }
     else if (mavlinkSerialOutput)
     {
-        serialIO = new SerialMavlink(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialMavlink = new SerialMavlink(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialIO = serialMavlink;
     }
     else if (config.GetSerialProtocol() == PROTOCOL_MSP_DISPLAYPORT)
     {
@@ -1467,7 +1484,40 @@ static void setupSerial1()
         }
     }
 
-    switch(config.GetSerial1Protocol())
+    // Do not start a protocol without the pin it needs. Serial1.begin() with both pins negative makes
+    // the ESP32 core use its default UART1 pins, which are radio or PA pins on some targets
+    // (e.g. ER12/ER16: GPIO15/16 are the radio MISO/MOSI), and the half-duplex protocols fall back
+    // to the Serial (UART0) TX pin when they get no Serial2 TX pin.
+    const eSerial1Protocol protocol = config.GetSerial1Protocol();
+    bool hasRequiredPins;
+    switch (protocol)
+    {
+        case PROTOCOL_SERIAL1_OFF:
+            hasRequiredPins = true;
+            break;
+        case PROTOCOL_SERIAL1_CRSF:
+        case PROTOCOL_SERIAL1_INVERTED_CRSF:
+            // Bidirectional, but either direction alone is still useful
+            hasRequiredPins = serial1TXpin != UNDEF_PIN || serial1RXpin != UNDEF_PIN;
+            break;
+        case PROTOCOL_SERIAL1_GPS:
+        case PROTOCOL_SERIAL1_SCORPION_TLM:
+            // RX is required. GPS also uses TX when assigned, to configure the module (UBX, baud, rate),
+            // but detects baud rate and NMEA/UBX by listening alone. Scorpion only receives.
+            hasRequiredPins = serial1RXpin != UNDEF_PIN;
+            break;
+        default:
+            // Transmit only (SBUS, SUMD, DisplayPort) or half-duplex on the TX pin (HoTT, Tramp, SmartAudio)
+            hasRequiredPins = serial1TXpin != UNDEF_PIN;
+            break;
+    }
+    if (!hasRequiredPins)
+    {
+        DBGLN("Serial2 protocol %u set without its Serial2 pin", (unsigned)protocol);
+        return;
+    }
+
+    switch(protocol)
     {
         case PROTOCOL_SERIAL1_OFF:
             break;
@@ -1509,13 +1559,9 @@ static void setupSerial1()
             serial1IO = new SerialDisplayport(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
             break;
         case PROTOCOL_SERIAL1_GPS:
-            // Without an RX pin there is nothing to listen to, and without a TX pin (or with it
-            // shared with RX) the GPS can be read but not configured
-            if (serial1RXpin != UNDEF_PIN)
-            {
-                Serial1.begin(115200, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
-                serial1IO = new SerialGPS(SERIAL1_PROTOCOL_TX, serial1TXpin == serial1RXpin ? UNDEF_PIN : serial1TXpin);
-            }
+            // Without a TX pin (or with it shared with RX) the GPS can be read but not configured
+            Serial1.begin(115200, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
+            serial1IO = new SerialGPS(SERIAL1_PROTOCOL_TX, serial1TXpin == serial1RXpin ? UNDEF_PIN : serial1TXpin);
             break;
         case PROTOCOL_SERIAL1_SCORPION_TLM:
             Serial1.begin(38400, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
@@ -1540,6 +1586,7 @@ static void serialShutdown()
     if(serialIO != nullptr)
     {
         Serial.end();
+        serialMavlink = nullptr;
         delete serialIO;
         serialIO = nullptr;
     }
@@ -2179,7 +2226,8 @@ void loop()
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);
     }
 
-    if (config.GetSerialProtocol() == PROTOCOL_MAVLINK && !DataDlSender.IsActive() && ((SerialMavlink *)serialIO)->GetNextPayload(&nextPlayloadSize, DataDlBuffer))
+    // AirPort owns serialIO even when saved or OTA serial protocol is MAVLink.
+    if (!firmwareOptions.is_airport && serialMavlink != nullptr && !DataDlSender.IsActive() && serialMavlink->GetNextPayload(&nextPlayloadSize, DataDlBuffer))
     {
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);
     }
@@ -2208,13 +2256,11 @@ void loop()
 }
 #endif
 
-struct bootloader {
-    uint32_t key;
-    uint32_t reset_type;
-};
-
 void reset_into_bootloader(void)
 {
+    // Safety first, only go to bootloader mode if not connected.
+    if (connectionState == connected) return;
+
     SERIAL_PROTOCOL_TX.println((const char *)&target_name[4]);
     SERIAL_PROTOCOL_TX.flush();
 #if defined(PLATFORM_ESP8266)

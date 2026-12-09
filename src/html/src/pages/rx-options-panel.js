@@ -33,7 +33,7 @@ class RxOptionsPanel extends LitElement {
                     <!-- FEATURE:MULTI_RADIO -->${elrsState.settings.has_low_band ? html`<!-- /FEATURE:MULTI_RADIO -->
                     <div class="mui-select">
                         <select id="domain" @change="${(e) => this.domain = parseInt(e.target.value)}">
-                            ${_renderOptions(['AU915','FCC915','EU868','IN866','AU433','EU433','US433','US433-Wide','TH920'], this.domain)}
+                            ${_renderOptions(['AU915','FCC915','EU868','IN866','AU433','EU433','US433','US433-Wide','TH920','BR915'], this.domain)}
                         </select>
                         <label for="domain">Regulatory domain</label>
                     </div>
