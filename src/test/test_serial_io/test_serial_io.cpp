@@ -1,0 +1,273 @@
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include <unity.h>
+
+#include "targets.h"
+#include "common.h"
+#include "config.h"
+#include "crsf_protocol.h"
+#include "device.h"
+#include "devWIFI.h"
+#include "OTA.h"
+#include "rx-serial/SerialIO.h"
+#include "rx-serial/SerialSBUS.h"
+#include "rx-serial/SerialSUMD.h"
+
+connectionState_e connectionState = disconnected;
+bool connectionHasModelMatch = false;
+bool teamraceHasModelMatch = true;
+volatile bool wifiModeActive = false;
+uint32_t ChannelData[CRSF_NUM_CHANNELS];
+SerialIO *serialIO = nullptr;
+
+void ChannelDataReset()
+{
+    for (unsigned i = 0; i < CRSF_NUM_CHANNELS; i++)
+    {
+        ChannelData[i] = CRSF_CHANNEL_VALUE_UNSET;
+    }
+}
+
+void reconfigureSerial() {}
+
+static struct
+{
+    eSerialProtocol protocol = PROTOCOL_SBUS;
+    eFailsafeMode failsafeMode = FAILSAFE_NO_PULSES;
+    uint8_t teamraceChannel = 4;
+    uint8_t teamracePosition = 0;
+
+    eSerialProtocol GetSerialProtocol() const { return protocol; }
+    eFailsafeMode GetFailsafeMode() const { return failsafeMode; }
+    uint8_t GetTeamraceChannel() const { return teamraceChannel; }
+    uint8_t GetTeamracePosition() const { return teamracePosition; }
+} fakeConfig;
+
+#define config fakeConfig
+#define TARGET_RX 1
+#include "../../src/rx-serial/SerialIO.cpp"
+#include "../../src/rx-serial/SerialSBUS.cpp"
+#include "../../src/rx-serial/SerialSUMD.cpp"
+#include "../../src/rx-serial/devSerialIO.cpp"
+#undef TARGET_RX
+#undef config
+
+namespace
+{
+class MockSerialStream final : public Stream
+{
+public:
+    int available() override { return 0; }
+    int read() override { return -1; }
+    int peek() override { return -1; }
+    void flush() override {}
+    int availableForWrite() override { return 256; }
+
+    size_t write(uint8_t value) override
+    {
+        output.push_back(value);
+        return 1;
+    }
+
+    size_t write(const uint8_t *data, size_t length) override
+    {
+        output.insert(output.end(), data, data + length);
+        return length;
+    }
+
+    std::vector<uint8_t> output;
+};
+
+constexpr uint32_t TEST_CHANNEL_BASE = 600;
+constexpr uint32_t TEST_CHANNEL_STEP = 50;
+
+void fillAllChannels()
+{
+    for (unsigned i = 0; i < CRSF_NUM_CHANNELS; i++)
+    {
+        ChannelData[i] = TEST_CHANNEL_BASE + i * TEST_CHANNEL_STEP;
+    }
+}
+
+void setupConnectedDriver(SerialIO *driver, eSerialProtocol protocol)
+{
+    fakeConfig.protocol = protocol;
+    fakeConfig.failsafeMode = FAILSAFE_NO_PULSES;
+    fakeConfig.teamraceChannel = 4;
+    fakeConfig.teamracePosition = 0;
+
+    serialIO = driver;
+    serial0 = {};
+    Serial0_device.start();
+
+    OtaUpdateSerializers(smHybridOr16ch, OTA4_PACKET_SIZE);
+    OtaResetChannelDataComplete();
+    fillAllChannels();
+    TEST_ASSERT_TRUE(OtaIsChannelDataComplete(ChannelData));
+
+    connectionState = connected;
+    connectionHasModelMatch = true;
+    teamraceHasModelMatch = true;
+    wifiModeActive = false;
+
+    Serial0_device.event();
+}
+}
+
+static void test_sumd_suppresses_stale_frame_available_after_resync()
+{
+    MockSerialStream out;
+    MockSerialStream in;
+    SerialSUMD sumd(out, in);
+    setupConnectedDriver(&sumd, PROTOCOL_SUMD);
+
+    // First complete frame is sent normally.
+    crsfRCFrameAvailable();
+    TEST_ASSERT_EQUAL_INT(SUMD_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(SUMD_FRAME_16CH_LEN, out.output.size());
+    out.output.clear();
+
+    // A good RC packet sets frameAvailable, then a re-sync resets ChannelData
+    // and only a subset of channels arrives before timeout() runs.
+    crsfRCFrameAvailable();
+    ChannelDataReset();
+    OtaResetChannelDataComplete();
+    for (unsigned i = 0; i < 5; i++)
+    {
+        ChannelData[i] = TEST_CHANNEL_BASE + i * TEST_CHANNEL_STEP;
+    }
+    TEST_ASSERT_FALSE(OtaIsChannelDataComplete(ChannelData));
+
+    TEST_ASSERT_EQUAL_INT(DURATION_IMMEDIATELY, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(0, out.output.size());
+
+    // Once all required channels arrive, the next frame is sent with real data.
+    fillAllChannels();
+    TEST_ASSERT_TRUE(OtaIsChannelDataComplete(ChannelData));
+    crsfRCFrameAvailable();
+    TEST_ASSERT_EQUAL_INT(SUMD_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(SUMD_FRAME_16CH_LEN, out.output.size());
+
+    // Channel 6 (index 5) sits at bytes 13..14 in big-endian (us << 3).
+    const uint16_t rawCh6 = (static_cast<uint16_t>(out.output[13]) << 8) | out.output[14];
+    TEST_ASSERT_EQUAL_UINT16(CRSF_to_US(ChannelData[5]) << 3, rawCh6);
+}
+
+static void test_sbus_suppresses_stale_frame_available_after_resync()
+{
+    MockSerialStream out;
+    MockSerialStream in;
+    SerialSBUS sbus(out, in);
+    setupConnectedDriver(&sbus, PROTOCOL_SBUS);
+
+    crsfRCFrameAvailable();
+    TEST_ASSERT_EQUAL_INT(SBUS_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(25, out.output.size());
+    out.output.clear();
+
+    // Stale frameAvailable followed by TentativeConnection reset with no channels unpacked yet.
+    crsfRCFrameAvailable();
+    ChannelDataReset();
+    OtaResetChannelDataComplete();
+    TEST_ASSERT_FALSE(OtaIsChannelDataComplete(ChannelData));
+
+    TEST_ASSERT_EQUAL_INT(DURATION_IMMEDIATELY, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(0, out.output.size());
+
+    // After all channels are populated again, SBUS resumes emitting frames.
+    fillAllChannels();
+    TEST_ASSERT_TRUE(OtaIsChannelDataComplete(ChannelData));
+    crsfRCFrameAvailable();
+    TEST_ASSERT_EQUAL_INT(SBUS_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(25, out.output.size());
+    TEST_ASSERT_EQUAL_UINT8(0x0F, out.output[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x00, out.output[23]);
+}
+
+static void test_sbus_suppresses_stale_frame_missed_after_resync()
+{
+    MockSerialStream out;
+    MockSerialStream in;
+    SerialSBUS sbus(out, in);
+    setupConnectedDriver(&sbus, PROTOCOL_SBUS);
+
+    crsfRCFrameAvailable();
+    TEST_ASSERT_EQUAL_INT(SBUS_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(25, out.output.size());
+    out.output.clear();
+
+    // Stale frameMissed must not trigger an SBUS frame while ChannelData is incomplete.
+    crsfRCFrameMissed();
+    ChannelDataReset();
+    OtaResetChannelDataComplete();
+    TEST_ASSERT_FALSE(OtaIsChannelDataComplete(ChannelData));
+
+    TEST_ASSERT_EQUAL_INT(DURATION_IMMEDIATELY, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(0, out.output.size());
+}
+
+static void test_sbus_failsafe_last_position_still_sends_when_disconnected()
+{
+    MockSerialStream out;
+    MockSerialStream in;
+    SerialSBUS sbus(out, in);
+    setupConnectedDriver(&sbus, PROTOCOL_SBUS);
+    fakeConfig.failsafeMode = FAILSAFE_LAST_POSITION;
+
+    crsfRCFrameAvailable();
+    TEST_ASSERT_EQUAL_INT(SBUS_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    out.output.clear();
+
+    // LostConnection() transitions to disconnected and resets completeness
+    // while keeping the last ChannelData values to hold.
+    connectionState = disconnected;
+    OtaResetChannelDataComplete();
+    Serial0_device.event();
+
+    TEST_ASSERT_EQUAL_INT(SBUS_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(25, out.output.size());
+    TEST_ASSERT_BITS_HIGH(SBUS_FLAG_FAILSAFE_ACTIVE, out.output[23]);
+}
+
+static void test_teamrace_state_unchanged_during_incomplete_resync()
+{
+    MockSerialStream out;
+    MockSerialStream in;
+    SerialSBUS sbus(out, in);
+    setupConnectedDriver(&sbus, PROTOCOL_SBUS);
+
+    fakeConfig.teamraceChannel = 4;
+    fakeConfig.teamracePosition = 4; // "Mid" -> SWITCH3b == 7
+    ChannelData[4] = CRSF_CHANNEL_VALUE_MID;
+
+    crsfRCFrameAvailable();
+    TEST_ASSERT_EQUAL_INT(SBUS_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_INT(troiPass, serial0.teamraceOutputInhibitState);
+    TEST_ASSERT_TRUE(teamraceHasModelMatch);
+    out.output.clear();
+
+    // Stale frameAvailable followed by reset must not feed UNSET into teamrace evaluation.
+    crsfRCFrameAvailable();
+    ChannelDataReset();
+    OtaResetChannelDataComplete();
+
+    TEST_ASSERT_EQUAL_INT(DURATION_IMMEDIATELY, Serial0_device.timeout());
+    TEST_ASSERT_EQUAL_UINT32(0, out.output.size());
+    TEST_ASSERT_EQUAL_INT(troiPass, serial0.teamraceOutputInhibitState);
+    TEST_ASSERT_TRUE(teamraceHasModelMatch);
+}
+
+int main(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    UNITY_BEGIN();
+    RUN_TEST(test_sumd_suppresses_stale_frame_available_after_resync);
+    RUN_TEST(test_sbus_suppresses_stale_frame_available_after_resync);
+    RUN_TEST(test_sbus_suppresses_stale_frame_missed_after_resync);
+    RUN_TEST(test_sbus_failsafe_last_position_still_sends_when_disconnected);
+    RUN_TEST(test_teamrace_state_unchanged_during_incomplete_resync);
+    return UNITY_END();
+}

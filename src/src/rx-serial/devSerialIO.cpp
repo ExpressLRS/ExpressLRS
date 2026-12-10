@@ -2,6 +2,7 @@
 
 #if defined(TARGET_RX)
 
+#include "OTA.h"
 #include "SerialIO.h"
 #include "common.h"
 #include "config.h"
@@ -248,20 +249,31 @@ static void copyChannelData(uint32_t *localChannelData)
 // Consume the frame flags and send the channels. Only call this from the path that
 // sends for this driver (the tock for immediate drivers, the timeout for the others),
 // so the other path cannot clear the flags before the frame is sent.
-// The flags are set from ISRs, so callers outside an ISR must pass lockFlags.
+// The flags and ChannelData are updated from ISRs, so callers outside an ISR pass
+// lockFlags to snapshot them atomically.
 static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool lockFlags)
 {
     if (lockFlags)
     {
         noInterrupts();
     }
-    const bool missed = ctx->frameMissed;
+    bool missed = ctx->frameMissed;
     ctx->frameMissed = false;
-    const bool available = ctx->frameAvailable;
+    bool available = ctx->frameAvailable;
     ctx->frameAvailable = false;
+    const bool complete = OtaIsChannelDataComplete(ChannelData);
     if (lockFlags)
     {
+        copyChannelData(localChannelData);
         interrupts();
+    }
+
+    // Neither a missed packet nor a frame flagged before ChannelData was reset
+    // is a reason to send channels that have not all been received yet
+    if (!complete)
+    {
+        missed = false;
+        available = false;
     }
 
     const bool sendChannels = available && confirmFrameAvailable(ctx);
@@ -340,7 +352,6 @@ static int timeout(devserial_ctx_t *ctx)
     }
 
     WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
-    copyChannelData(localChannelData);
     return sendRCData(ctx, localChannelData, true);
 }
 
