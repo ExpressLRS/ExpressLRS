@@ -1,6 +1,7 @@
 #if defined(TARGET_RX)
 
 #include "devServoOutput.h"
+#include "devButton.h"
 #include "OTA.h"
 #include "PWM.h"
 #include "config.h"
@@ -294,8 +295,11 @@ static bool initialize()
                 auto gpio = (gpio_num_t)pin;
                 auto rmtChannel = (rmt_channel_t)rmtCH;
                 DBGLN("Initializing DShot: gpio: %u, ch: %d, rmtChannel: %u", gpio, ch, rmtChannel);
-                pinMode(pin, OUTPUT);
-                digitalWrite(pin, outputDrive(ch) == odInverted ? HIGH : LOW);
+                if (pin != GPIO_PIN_BUTTON) // the button keeps its pin until outputs are allocated on connect
+                {
+                    pinMode(pin, OUTPUT);
+                    digitalWrite(pin, outputDrive(ch) == odInverted ? HIGH : LOW);
+                }
                 dshotInstances[ch] = new DShotRMT(gpio, rmtChannel, outputDrive(ch) != odDirect); // Initialize the DShotRMT instance
                 rmtCH++;
             }
@@ -303,8 +307,9 @@ static bool initialize()
         }
 #endif
         servoPins[ch] = pin;
-        // Initialize all servos to off ASAP
-        if (pin != UNDEF_PIN)
+        // Initialize all servos to off ASAP, except a pin shared with the button, which
+        // stays a button input until outputs are allocated on connect
+        if (pin != UNDEF_PIN && pin != GPIO_PIN_BUTTON)
         {
             if (mode == somOnOff)
             {
@@ -357,6 +362,19 @@ static int event()
         for (int ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
         {
             const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
+            // A pin shared with the button was left as a button input until now, take it over
+            const int8_t pin = GPIO_PIN_PWM_OUTPUTS[ch];
+            if (pin != UNDEF_PIN && pin == GPIO_PIN_BUTTON
+#if defined(PLATFORM_ESP32)
+                && (servoPins[ch] != UNDEF_PIN || dshotInstances[ch] != nullptr))
+#else
+                && servoPins[ch] != UNDEF_PIN)
+#endif
+            {
+                buttonReleasePin();
+                pinMode(pin, OUTPUT);
+                digitalWrite(pin, outputDrive(ch) == odInverted ? HIGH : LOW);
+            }
             const auto frequency = servoOutputModeToFrequency((eServoOutputMode)chConfig->val.mode);
             if (frequency && servoPins[ch] != UNDEF_PIN)
             {
