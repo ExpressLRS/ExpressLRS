@@ -28,8 +28,10 @@ enum teamraceOutputInhibitState_e {
 typedef struct devserial_ctx_s {
   SerialIO **io;
   uint8_t (*getProtocol)();
+  uint32_t (*getOutputPins)();
   void (*reconfigure)();
   uint8_t protocol;
+  uint32_t outputPins;
   bool frameAvailable;
   bool frameMissed;
   connectionState_e lastConnectionState;
@@ -63,10 +65,35 @@ static uint8_t getSerial0Protocol()
     return config.GetSerialProtocol();
 }
 
+// One bit per output that is set to this mode
+static uint32_t getOutputsInMode(eServoOutputMode mode)
+{
+    uint32_t outputs = 0;
+    for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ch++)
+    {
+        if (config.GetPwmChannel(ch)->val.mode == mode)
+        {
+            outputs |= 1UL << ch;
+        }
+    }
+    return outputs;
+}
+
+static uint32_t getSerial0OutputPins()
+{
+    return getOutputsInMode(somSerial);
+}
+
 #if defined(PLATFORM_ESP32)
 static uint8_t getSerial1Protocol()
 {
     return config.GetSerial1Protocol();
+}
+
+static uint32_t getSerial1OutputPins()
+{
+    static_assert(PWM_MAX_CHANNELS <= 16, "RX and TX outputs are packed into one uint32_t");
+    return getOutputsInMode(somSerial1RX) | (getOutputsInMode(somSerial1TX) << 16);
 }
 #endif
 
@@ -74,14 +101,18 @@ static int start()
 {
     serial0.io = &serialIO;
     serial0.getProtocol = getSerial0Protocol;
+    serial0.getOutputPins = getSerial0OutputPins;
     serial0.reconfigure = reconfigureSerial;
     serial0.protocol = getSerial0Protocol();
+    serial0.outputPins = getSerial0OutputPins();
     serial0.lastConnectionState = disconnected;
 #if defined(PLATFORM_ESP32)
     serial1.io = &serial1IO;
     serial1.getProtocol = getSerial1Protocol;
+    serial1.getOutputPins = getSerial1OutputPins;
     serial1.reconfigure = reconfigureSerial1;
     serial1.protocol = getSerial1Protocol();
+    serial1.outputPins = getSerial1OutputPins();
     serial1.lastConnectionState = disconnected;
 #endif
 
@@ -92,13 +123,15 @@ static int event(devserial_ctx_t *ctx)
 {
     bool restartTimeout = false;
 
-    // The serial protocol changed and has been committed to config, replace the SerialIO.
-    // timeout() may have stopped itself if the old SerialIO sends RC frames itself, so
-    // restart it for the new one
+    // The serial protocol or the outputs used as its pins changed and have been committed to
+    // config, replace the SerialIO. timeout() may have stopped itself if the old SerialIO sends
+    // RC frames itself, so restart it for the new one
     const uint8_t protocol = ctx->getProtocol();
-    if (ctx->protocol != protocol)
+    const uint32_t outputPins = ctx->getOutputPins();
+    if (ctx->protocol != protocol || ctx->outputPins != outputPins)
     {
         ctx->protocol = protocol;
+        ctx->outputPins = outputPins;
         ctx->reconfigure();
         restartTimeout = true;
     }
@@ -361,7 +394,7 @@ device_t Serial0_device = {
     .start = start,
     .event = event0,
     .timeout = timeout0,
-    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE
+    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE | EVENT_CONFIG_PWM_CHANGE
 };
 
 #if defined(PLATFORM_ESP32)
@@ -370,7 +403,7 @@ device_t Serial1_device = {
     .start = start,
     .event = event1,
     .timeout = timeout1,
-    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE
+    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE | EVENT_CONFIG_PWM_CHANGE
 };
 #endif
 

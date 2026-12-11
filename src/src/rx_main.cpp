@@ -1359,8 +1359,29 @@ static bool serialHasRequiredPins(int8_t rxPin, int8_t txPin)
     }
 }
 
+static void updatePwmSerialDefined()
+{
+    // If serial is not already defined, then see if there is serial pin configured in the PWM configuration.
+    // Checked on every (re)start of Serial, as the outputs can be changed at runtime
+    pwmSerialDefined = false;
+    if (OPT_HAS_SERVO_OUTPUT && GPIO_PIN_RCSIGNAL_RX == UNDEF_PIN && GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN)
+    {
+        for (int i = 0 ; i < GPIO_PIN_PWM_OUTPUTS_COUNT ; i++)
+        {
+            eServoOutputMode pinMode = (eServoOutputMode)config.GetPwmChannel(i)->val.mode;
+            if (pinMode == somSerial)
+            {
+                pwmSerialDefined = true;
+                break;
+            }
+        }
+    }
+}
+
 static void setupSerial()
 {
+    updatePwmSerialDefined();
+
     bool sbusSerialOutput = false;
 	bool sumdSerialOutput = false;
     bool mavlinkSerialOutput = false;
@@ -2187,19 +2208,6 @@ void setup()
         // Init EEPROM and load config, checking powerup count
         setupConfigAndPocCheck();
         setupTarget();
-        // If serial is not already defined, then see if there is serial pin configured in the PWM configuration
-        if (OPT_HAS_SERVO_OUTPUT && GPIO_PIN_RCSIGNAL_RX == UNDEF_PIN && GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN)
-        {
-            for (int i = 0 ; i < GPIO_PIN_PWM_OUTPUTS_COUNT ; i++)
-            {
-                eServoOutputMode pinMode = (eServoOutputMode)config.GetPwmChannel(i)->val.mode;
-                if (pinMode == somSerial)
-                {
-                    pwmSerialDefined = true;
-                    break;
-                }
-            }
-        }
         crsfRouter.addEndpoint(&crsfReceiver);
         crsfRouter.addConnector(&otaConnector);
         setupSerial();

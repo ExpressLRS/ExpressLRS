@@ -321,6 +321,34 @@ void test_channelDataComplete_16ch()
     TEST_ASSERT_TRUE(OtaIsChannelDataComplete(ChannelData));
 }
 
+// Expected channel range per mode: 0-based channels up to lastChannel, plus CH14 (arm status)
+static void assertChannelsInMode(uint8_t lastChannel)
+{
+    for (uint8_t ch = 0; ch < 16; ++ch)
+    {
+        const bool expected = ch <= lastChannel || ch == 13;
+        TEST_ASSERT_EQUAL_MESSAGE(expected, OtaIsChannelInCurrentMode(ch), "channel");
+    }
+}
+
+void test_channelInCurrentMode()
+{
+    OtaUpdateSerializers(smHybridOr16ch, OTA4_PACKET_SIZE); // Hybrid8
+    assertChannelsInMode(11);
+
+    OtaUpdateSerializers(smWideOr8ch, OTA4_PACKET_SIZE); // HybridWide
+    assertChannelsInMode(11);
+
+    OtaUpdateSerializers(smWideOr8ch, OTA8_PACKET_SIZE); // Full res 8ch
+    assertChannelsInMode(7);
+
+    OtaUpdateSerializers(sm12ch, OTA8_PACKET_SIZE); // Full res 12ch
+    assertChannelsInMode(11);
+
+    OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE); // Full res 16ch
+    assertChannelsInMode(15);
+}
+
 /* Check the HybridWide encoding of a packet for OTA tx
 */
 void test_encodingHybridWide(uint8_t nonce)
@@ -748,6 +776,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_channelDataComplete_wide8ch);
     RUN_TEST(test_channelDataComplete_12ch);
     RUN_TEST(test_channelDataComplete_16ch);
+    RUN_TEST(test_channelInCurrentMode);
 
     RUN_TEST(test_encodingHybridWide_low);
     RUN_TEST(test_decodingHybridWide_AUX1);

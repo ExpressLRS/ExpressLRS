@@ -116,3 +116,19 @@ void checkRebootTime(unsigned long now)
         ESP.restart();
     }
 }
+#if defined(PLATFORM_ESP32) && !defined(DEBUG_LOG)
+#include <esp_log.h>
+#include "esp32-hal-uart.h"
+
+// Keep the serial port quiet unless this is a debug build. The UART0 TX pin can be a
+// serial protocol or PWM output, so log messages from the framework go to whatever is
+// connected there. This runs before the other constructors and before the ESP-IDF
+// components (e.g. the core dump check) start, so only the ROM boot banner gets through.
+__attribute__((constructor(101))) static void silenceFrameworkLogging()
+{
+    // ets_printf/esp_rom_printf: Arduino log_x() and early ESP-IDF messages
+    uartSetDebug(nullptr);
+    // ESP_LOGx from ESP-IDF components
+    esp_log_level_set("*", ESP_LOG_NONE);
+}
+#endif
