@@ -171,23 +171,19 @@ static uint32_t inputChannelsInCurrentMode()
 
 /**
  * @brief Record the input channels the packet mode carries, called whenever channel data is applied.
- * Outputs on input channels the mode no longer carries (e.g. CH16 after reconnecting in 8ch instead
- * of 16ch mode) are stopped, they would otherwise hold their last pulse for good.
+ * Outputs on input channels the mode does not carry are stopped: after the mode changed (e.g. CH16
+ * after reconnecting in 8ch instead of 16ch mode), or after the output was remapped to such a channel
+ * while connected. They never get a value again, so they would otherwise hold their last pulse for
+ * good, failsafe included. Outputs that never started stay at their idle level.
  */
 static void updateActiveInputChannels()
 {
-    const uint32_t channels = inputChannelsInCurrentMode();
-    const uint32_t dropped = activeInputChannelsKnown ? (activeInputChannels & ~channels) : 0;
-    activeInputChannels = channels;
+    activeInputChannels = inputChannelsInCurrentMode();
     activeInputChannelsKnown = true;
 
-    if (dropped == 0)
-    {
-        return;
-    }
     for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ++ch)
     {
-        if (dropped & (1U << config.GetPwmChannel(ch)->val.inputChannel))
+        if (!(activeInputChannels & (1U << config.GetPwmChannel(ch)->val.inputChannel)))
         {
             servoWrite(ch, 0);
         }
@@ -213,7 +209,8 @@ static void servosFailsafe()
         const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
         // Leave outputs alone whose input channel the packet mode does not transmit (e.g. CH16 in 8ch
         // mode). They never get a value, so a failsafe write would start them and they would then
-        // hold that position for good.
+        // hold that position for good. Ones that were running are already stopped by
+        // updateActiveInputChannels().
         if (!(channels & (1U << chConfig->val.inputChannel)))
         {
             continue;
