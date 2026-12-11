@@ -1514,13 +1514,34 @@ static void setupSerial1()
     // (e.g. ER12/ER16: GPIO15/16 are the radio MISO/MOSI), and the half-duplex protocols fall back
     // to the Serial (UART0) TX pin when they get no Serial2 TX pin.
     const eSerial1Protocol protocol = config.GetSerial1Protocol();
-    if (!serial1HasRequiredPins(protocol, serial1RXpin, serial1TXpin))
+    bool hasRequiredPins;
+    switch (protocol)
+    {
+        case PROTOCOL_SERIAL1_OFF:
+            hasRequiredPins = true;
+            break;
+        case PROTOCOL_SERIAL1_CRSF:
+        case PROTOCOL_SERIAL1_INVERTED_CRSF:
+            // Bidirectional, but either direction alone is still useful
+            hasRequiredPins = serial1TXpin != UNDEF_PIN || serial1RXpin != UNDEF_PIN;
+            break;
+        case PROTOCOL_SERIAL1_GPS:
+        case PROTOCOL_SERIAL1_SCORPION_TLM:
+            // RX is required. GPS also uses TX when assigned, to configure the module (UBX, baud, rate),
+            // but detects baud rate and NMEA/UBX by listening alone. Scorpion only receives.
+            hasRequiredPins = serial1RXpin != UNDEF_PIN;
+            break;
+        default:
+            // Transmit only (SBUS, SUMD, DisplayPort) or half-duplex on the TX pin (HoTT, Tramp, SmartAudio)
+            hasRequiredPins = serial1TXpin != UNDEF_PIN;
+            break;
+    }
+    if (!hasRequiredPins)
     {
         DBGLN("Serial2 protocol %u set without its Serial2 pin", (unsigned)protocol);
         return;
     }
 
-    const auto modeAt = [](uint8_t ch) { return config.GetPwmChannel(ch)->val.mode; };
     switch(protocol)
     {
         case PROTOCOL_SERIAL1_OFF:
@@ -1573,7 +1594,8 @@ static void setupSerial1()
             break;
         case PROTOCOL_SERIAL1_SRXL2:
             if (!isSRXL2Selected(0, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport) &&
-                isValidSRXL2Pin(1, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport, modeAt))
+                isValidSRXL2Pin(1, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport,
+                    [](uint8_t ch) { return config.GetPwmChannel(ch)->val.mode; }))
                 serial1IO = new SerialSRXL2(&SERIAL1_PROTOCOL_TX, &SERIAL1_PROTOCOL_RX, serial1TXpin, 1);
             break;
     }

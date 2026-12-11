@@ -180,6 +180,8 @@ int main() {
         for (unsigned p = 0; p < PROTOCOL_SERIAL1_SRXL2; ++p) {
             config.secondary = static_cast<eSerial1Protocol>(p);
             setupUpstreamSerial1();
+            assert(serial1HasRequiredPins(config.secondary, secondaryRx, secondaryTx) ==
+                   (config.secondary == PROTOCOL_SERIAL1_OFF || serial1IO != nullptr));
             const auto *expected = serial1IO ? &typeid(*serial1IO) : nullptr;
             const Uart uart = Serial1;
             clear(); setupSerial1();
