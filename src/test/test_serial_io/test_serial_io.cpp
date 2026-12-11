@@ -32,18 +32,29 @@ void ChannelDataReset()
 
 void reconfigureSerial() {}
 
+// devSerialIO only reads an output's mode
+struct FakePwmChannel
+{
+    struct { uint8_t mode; } val;
+};
+
 static struct
 {
     eSerialProtocol protocol = PROTOCOL_SBUS;
     eFailsafeMode failsafeMode = FAILSAFE_NO_PULSES;
     uint8_t teamraceChannel = 4;
     uint8_t teamracePosition = 0;
+    FakePwmChannel pwmChannel = {};
 
     eSerialProtocol GetSerialProtocol() const { return protocol; }
     eFailsafeMode GetFailsafeMode() const { return failsafeMode; }
     uint8_t GetTeamraceChannel() const { return teamraceChannel; }
     uint8_t GetTeamracePosition() const { return teamracePosition; }
+    const FakePwmChannel *GetPwmChannel(uint8_t) const { return &pwmChannel; }
 } fakeConfig;
+
+// no PWM outputs, so no serial pins are taken from them (devSerialIO only watches them for changes)
+#define GPIO_PIN_PWM_OUTPUTS_COUNT 0
 
 #define config fakeConfig
 #define TARGET_RX 1
