@@ -11,8 +11,6 @@ export const PWM_MODE_SERIAL2TX = 15
 @customElement('connections-panel')
 class ConnectionsPanel extends LitElement {
     pinModes = []
-    pinRxIndex = undefined
-    pinTxIndex = undefined
 
     createRenderRoot() {
         this._onFormEdited = this._onFormEdited.bind(this)
@@ -158,8 +156,6 @@ class ConnectionsPanel extends LitElement {
     }
 
     _renderConnectionPins() {
-        this.pinRxIndex = undefined
-        this.pinTxIndex = undefined
         this.pinModes = []
         const htmlFields = []
         elrsState.config.pwm.forEach((item, index) => {
@@ -177,10 +173,8 @@ class ConnectionsPanel extends LitElement {
                 modes.push(undefined, undefined)
             }
             if (features & 1) {
-                this.pinRxIndex = index
                 modes.push('Serial TX')
             } else if (features & 2) {
-                this.pinTxIndex = index
                 modes.push('Serial RX')
             } else {
                 modes.push(undefined)
@@ -240,39 +234,6 @@ class ConnectionsPanel extends LitElement {
         updateOthers(pinMode.value, true) // disable others
         updateOthers(this.pinModes[index], false) // enable others
         this.pinModes[index] = pinMode.value
-
-        // put some constraints on pinRx/Tx mode selects
-        if (this.pinRxIndex !== undefined && this.pinTxIndex !== undefined) {
-            const pinRxMode = _(`pwm_${this.pinRxIndex}_mode`)
-            const pinTxMode = _(`pwm_${this.pinTxIndex}_mode`)
-            const pinRxModeValue = Number.parseInt(pinRxMode.value)
-            const pinTxModeValue = Number.parseInt(pinTxMode.value)
-            if (index === this.pinRxIndex) {
-                if (pinRxModeValue === PWM_MODE_SERIAL) { // Serial
-                    pinTxMode.value = PWM_MODE_SERIAL
-                    setDisabled(this.pinRxIndex, true)
-                    setDisabled(this.pinTxIndex, true)
-                    pinTxMode.disabled = true
-                }
-                else if (pinTxModeValue === PWM_MODE_SERIAL) {
-                    pinTxMode.value = 0
-                    setDisabled(this.pinRxIndex, false)
-                    setDisabled(this.pinTxIndex, false)
-                    pinTxMode.disabled = false
-                }
-            }
-            if (index === this.pinTxIndex) {
-                if (pinTxModeValue === PWM_MODE_SERIAL) { // Serial
-                    pinRxMode.value = PWM_MODE_SERIAL
-                    setDisabled(this.pinRxIndex, true)
-                    setDisabled(this.pinTxIndex, true)
-                    pinTxMode.disabled = true
-                }
-            }
-            const pinTx = pinTxMode.value
-            if (pinRxModeValue !== PWM_MODE_SERIAL) pinTxMode.value = pinTx
-        }
-
     }
 
     _failsafeModeChange(failsafeMode, index) {
