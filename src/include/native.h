@@ -55,6 +55,7 @@ public:
     }
 
     // Print methods
+    virtual int availableForWrite() { return 0; }
     virtual size_t write(uint8_t c) = 0;
     virtual size_t write(const uint8_t *s, size_t l) = 0;
 

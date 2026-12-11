@@ -2,6 +2,7 @@
 
 #if defined(TARGET_RX)
 
+#include "OTA.h"
 #include "SerialIO.h"
 #include "common.h"
 #include "config.h"
@@ -281,7 +282,8 @@ static void copyChannelData(uint32_t *localChannelData)
 // Consume the frame flags and send the channels. Only call this from the path that
 // sends for this driver (the tock for immediate drivers, the timeout for the others),
 // so the other path cannot clear the flags before the frame is sent.
-// The flags are set from ISRs, so callers outside an ISR must pass lockFlags.
+// The flags and ChannelData are updated from ISRs, so callers outside an ISR pass
+// lockFlags to snapshot them atomically.
 static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool lockFlags)
 {
     if (lockFlags)
@@ -292,13 +294,19 @@ static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool loc
     ctx->frameMissed = false;
     const bool available = ctx->frameAvailable;
     ctx->frameAvailable = false;
+    // The flags are only set while ChannelData is complete. If it is incomplete now, it
+    // was reset after they were set (re-sync or switch mode change), so they refer to
+    // channel values that no longer exist.
+    const bool stale = !OtaIsChannelDataComplete(ChannelData);
     if (lockFlags)
     {
+        copyChannelData(localChannelData);
         interrupts();
     }
 
-    const bool sendChannels = available && confirmFrameAvailable(ctx);
-    return (*(ctx->io))->sendRCFrame(sendChannels, missed, localChannelData);
+    const bool sendChannels = !stale && available && confirmFrameAvailable(ctx);
+    const bool reportMissed = !stale && missed;
+    return (*(ctx->io))->sendRCFrame(sendChannels, reportMissed, localChannelData);
 }
 
 static bool sendsImmediateRC(devserial_ctx_t *ctx)
@@ -373,7 +381,6 @@ static int timeout(devserial_ctx_t *ctx)
     }
 
     WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
-    copyChannelData(localChannelData);
     return sendRCData(ctx, localChannelData, true);
 }
 
