@@ -1074,6 +1074,8 @@ void test_rejected_owner_leaves_uart_irq_input_and_telemetry_with_first_owner()
     BinaryStringStream rx(in), tx(out);
     {
         SerialSRXL2 first(&tx, &rx, 1);
+        TEST_ASSERT_TRUE(SerialSRXL2::ownsPort(0));
+        TEST_ASSERT_FALSE(SerialSRXL2::ownsPort(1));
         establish(first, in, out);
         send(first, 100000);
         TEST_ASSERT_TRUE(srxl2BatterySensorDetected);
@@ -1100,8 +1102,10 @@ void test_rejected_owner_leaves_uart_irq_input_and_telemetry_with_first_owner()
     }
     TEST_ASSERT_FALSE(srxl2BatterySensorDetected);
     TEST_ASSERT_TRUE(txDoneInterrupt == nullptr);
+    TEST_ASSERT_FALSE(SerialSRXL2::ownsPort(0));
     nowUs = 200000;
     SerialSRXL2 replacement(&tx, &rx, 14, 1);
+    TEST_ASSERT_TRUE(SerialSRXL2::ownsPort(1));
     TEST_ASSERT_EQUAL(1, uartStartup1.begins);
     const size_t written = out.size();
     send(replacement, 250000);

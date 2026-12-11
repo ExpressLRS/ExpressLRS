@@ -12,6 +12,7 @@ public:
     SerialSRXL2(Stream *output, Stream *input, int8_t txPin, uint8_t serialPort = 0);
     ~SerialSRXL2() override;
     static void onRFReset();
+    static bool ownsPort(uint8_t serialPort);
     uint32_t sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channels) override;
     void sendQueuedData(uint32_t maxBytesToSend) override;
     void processSerialInput() override;

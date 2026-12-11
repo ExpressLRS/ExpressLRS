@@ -64,6 +64,23 @@ inline bool primarySerialEnabled(ModeAt modeAt)
 }
 
 #if defined(PLATFORM_ESP32)
+inline bool serial1HasRequiredPins(eSerial1Protocol protocol, int8_t rx, int8_t tx)
+{
+    switch (protocol)
+    {
+        case PROTOCOL_SERIAL1_OFF:
+            return true;
+        case PROTOCOL_SERIAL1_CRSF:
+        case PROTOCOL_SERIAL1_INVERTED_CRSF:
+            return tx != UNDEF_PIN || rx != UNDEF_PIN;
+        case PROTOCOL_SERIAL1_GPS:
+        case PROTOCOL_SERIAL1_SCORPION_TLM:
+            return rx != UNDEF_PIN;
+        default:
+            return tx != UNDEF_PIN;
+    }
+}
+
 template<typename ModeAt>
 inline void resolveSerial1Pins(int8_t &rx, int8_t &tx, ModeAt modeAt)
 {
@@ -124,18 +141,13 @@ inline bool isValidSRXL2Pin(uint8_t port, uint8_t primary, uint8_t secondary, bo
     {
         // Primary Smart wins at boot over a malformed stored both-Smart pair.
         resolveSerial1Pins(otherRx, otherTx, modeAt);
-        if (secondary == PROTOCOL_SERIAL1_GPS && otherRx == UNDEF_PIN)
-            otherTx = UNDEF_PIN; // The stock GPS factory leaves this port inactive.
-        if (secondary == PROTOCOL_SERIAL1_SBUS || secondary == PROTOCOL_SERIAL1_INVERTED_SBUS ||
+        if (!serial1HasRequiredPins(eSerial1Protocol(secondary), otherRx, otherTx))
+            otherRx = otherTx = UNDEF_PIN; // The receiver leaves this port inactive.
+        else if (secondary == PROTOCOL_SERIAL1_SBUS || secondary == PROTOCOL_SERIAL1_INVERTED_SBUS ||
             secondary == PROTOCOL_SERIAL1_DJI_RS_PRO || secondary == PROTOCOL_SERIAL1_SUMD ||
             secondary == PROTOCOL_SERIAL1_TRAMP || secondary == PROTOCOL_SERIAL1_SMARTAUDIO ||
             secondary == PROTOCOL_SERIAL1_MSP_DISPLAYPORT)
             otherRx = UNDEF_PIN; // These stock cases initialize TX only.
-        if (secondary != PROTOCOL_SERIAL1_GPS && otherRx < 0 && otherTx < 0)
-        {
-            otherRx = int8_t(RX1); // HardwareSerial.begin infers both pins, even in TX-only cases.
-            otherTx = int8_t(TX1);
-        }
     }
 #endif
     if (!supportsSRXL2(port, tx, primaryEnabled) || tx == otherRx || tx == otherTx) return false;

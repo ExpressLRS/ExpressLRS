@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-STOCK = "15c78990e7eac43c110fd43cd9823ec70fa8220d"
+STOCK = "50c7702cbed71c16b8794db017f02ef130c928f7"
 
 
 def check_dual_factories(compiler, environment, directory):
@@ -47,6 +47,7 @@ bool noSerialPins = false;
 #define SERIAL_8N1 1
 #define SERIAL_8E2 2
 #define SERIAL_8N2 3
+#define DBGLN(...) ((void)0)
 struct Stream { virtual ~Stream() = default; };
 struct NullStream : Stream {};
 struct Uart {
@@ -78,12 +79,19 @@ Stream output, input, output1, input1;
 #define SERIAL1_PROTOCOL_TX output1
 #define SERIAL1_PROTOCOL_RX input1
 struct SerialSRXL2 : Driver {
+    static SerialSRXL2 *owner;
     Stream *out, *in;
     int8_t pin;
     uint8_t port;
-    SerialSRXL2(Stream *o, Stream *i, int8_t p, uint8_t n = 0) : out(o), in(i), pin(p), port(n) {}
+    SerialSRXL2(Stream *o, Stream *i, int8_t p, uint8_t n = 0) : out(o), in(i), pin(p), port(n) {
+        if (!owner) owner = this;
+    }
+    ~SerialSRXL2() override { if (owner == this) owner = nullptr; }
+    static bool ownsPort(uint8_t port) { return owner && owner->port == port; }
 };
+SerialSRXL2 *SerialSRXL2::owner = nullptr;
 Driver *serialIO = nullptr, *serial1IO = nullptr;
+SerialMavlink *serialMavlink = nullptr;
 Stream *BackpackOrLogStrm = nullptr;
 uint32_t serialBaud = 420000;
 struct { bool is_airport = false; uint32_t uart_baud = 420000; } firmwareOptions;
@@ -157,33 +165,49 @@ int main() {
     primaryTx = 10; secondaryTx = -1; secondaryRx = 5;
     config.primary = PROTOCOL_SRXL2; config.secondary = PROTOCOL_SERIAL1_SBUS;
     setupSerial(); setupSerial1();
+    assert(dynamic_cast<SerialSRXL2 *>(serialIO) && !serial1IO && Serial1.begins == 0);
+    clear(); secondaryTx = 10;
+    setupSerial(); setupSerial1();
     assert(dynamic_cast<SerialNOOP *>(serialIO) && dynamic_cast<SerialSBUS *>(serial1IO));
-    assert(Serial1.rx == 9 && Serial1.tx == 10); // Stock UART defaults conflict, so Smart alone stays inactive.
     clear(); secondaryRx = -1; config.secondary = PROTOCOL_SERIAL1_GPS;
     setupSerial(); setupSerial1();
     assert(dynamic_cast<SerialSRXL2 *>(serialIO) && !serial1IO && Serial1.begins == 0);
-    clear(); config.primary = PROTOCOL_CRSF; primaryTx = 1; secondaryTx = 14;
-    // Compare every ordinary factory case and UART initialization to pinned stock.
-    for (unsigned p = 0; p <= 12; ++p) {
-        config.secondary = static_cast<eSerial1Protocol>(p);
-        setupUpstreamSerial1();
-        const auto *expected = serial1IO ? &typeid(*serial1IO) : nullptr;
-        const Uart uart = Serial1;
-        clear(); setupSerial1();
-        assert((serial1IO ? &typeid(*serial1IO) : nullptr) == expected);
-        assert(Serial1.begins == uart.begins && Serial1.baud == uart.baud && Serial1.format == uart.format);
-        assert(Serial1.rx == uart.rx && Serial1.tx == uart.tx && Serial1.inverted == uart.inverted);
-        clear();
+    clear(); config.primary = PROTOCOL_CRSF; primaryTx = 1;
+    // Compare every ordinary factory case with and without each of its pins.
+    for (unsigned pins = 0; pins < 4; ++pins) {
+        secondaryRx = pins & 1 ? 5 : -1;
+        secondaryTx = pins & 2 ? 14 : -1;
+        for (unsigned p = 0; p < PROTOCOL_SERIAL1_SRXL2; ++p) {
+            config.secondary = static_cast<eSerial1Protocol>(p);
+            setupUpstreamSerial1();
+            const auto *expected = serial1IO ? &typeid(*serial1IO) : nullptr;
+            const Uart uart = Serial1;
+            clear(); setupSerial1();
+            assert((serial1IO ? &typeid(*serial1IO) : nullptr) == expected);
+            assert(Serial1.begins == uart.begins && Serial1.baud == uart.baud && Serial1.format == uart.format);
+            assert(Serial1.rx == uart.rx && Serial1.tx == uart.tx && Serial1.inverted == uart.inverted);
+            clear();
+        }
     }
     config.primary = PROTOCOL_CRSF; config.secondary = PROTOCOL_SERIAL1_CRSF;
     setupSerial(); setupSerial1();
     assert(dynamic_cast<SerialCRSF *>(serialIO) && dynamic_cast<SerialCRSF *>(serial1IO));
     clear();
-    std::puts("Dual factories: stock protocols, Smart on either port, PWM fallback, overlap and boot recovery passed");
+    config.secondary = PROTOCOL_SERIAL1_SRXL2;
+    setupSerial(); setupSerial1();
+    assert(SerialSRXL2::ownsPort(1));
+    config.primary = PROTOCOL_SRXL2; config.secondary = PROTOCOL_SERIAL1_OFF;
+    reconfigureSerial(); reconfigureSerial1(); // Upstream dispatches Serial0 first.
+    assert(SerialSRXL2::ownsPort(0) && !serial1IO);
+    config.primary = PROTOCOL_CRSF; config.secondary = PROTOCOL_SERIAL1_SRXL2;
+    reconfigureSerial(); reconfigureSerial1();
+    assert(SerialSRXL2::ownsPort(1) && dynamic_cast<SerialCRSF *>(serialIO));
+    clear();
+    std::puts("Dual factories: stock protocols, Smart port handoff, PWM fallback, overlap and boot recovery passed");
 }
 """
     def function(text, name):
-        match = re.search(rf'^static void {name}\(\)\s*\{{.*?^\}}', text, re.M | re.S)
+        match = re.search(rf'^(?:static )?void {name}\(\)\s*\{{.*?^\}}', text, re.M | re.S)
         assert match, name
         return match.group()
 
@@ -191,7 +215,9 @@ int main() {
     executable = Path(directory) / "dual.exe"
     cpp.write_text(boundary + enums + support + config
                    + function(stock, 'setupSerial1').replace('setupSerial1()', 'setupUpstreamSerial1()')
-                   + function(source, 'setupSerial') + function(source, 'setupSerial1') + probe)
+                   + ''.join(function(source, name) for name in (
+                       'setupSerial', 'setupSerial1', 'serialShutdown', 'serial1Shutdown',
+                       'reconfigureSerial', 'reconfigureSerial1')) + probe)
     subprocess.run([compiler, '-std=c++11', str(cpp), '-o', str(executable)], env=environment, check=True)
     subprocess.run([str(executable)], env=environment, check=True)
 
@@ -203,6 +229,7 @@ def check_teamrace(compiler, environment, directory):
 #include <cstdint>
 struct Config {
     uint8_t position = 1, channel = 10;
+    uint8_t GetSerialProtocol() const { return 0; }
     uint8_t GetTeamracePosition() const { return position; }
     uint8_t GetTeamraceChannel() const { return channel; }
 };
@@ -222,6 +249,8 @@ extern Config config;
 #include "devSerialIO.h"
 #include "teamrace-config.h"
 Config config;
+bool wifiModeActive = false;
+void reconfigureSerial() {}
 connectionState_e connectionState = connected;
 bool connectionHasModelMatch = true, teamraceHasModelMatch = true;
 uint32_t ChannelData[CRSF_NUM_CHANNELS] = {};
@@ -313,6 +342,7 @@ Stream output, input;
 bool noSerialPins = false;
 #define OPT_CRSF_RCVR_NO_SERIAL noSerialPins
 Driver *serialIO = nullptr;
+SerialMavlink *serialMavlink = nullptr;
 Stream *BackpackOrLogStrm = nullptr;
 uint32_t serialBaud = 420000;
 struct Options { bool is_airport; uint32_t uart_baud = 420000; } firmwareOptions;

@@ -190,6 +190,11 @@ void ICACHE_RAM_ATTR SerialSRXL2::onRFReset()
     ++srxl2RFGeneration;
 }
 
+bool SerialSRXL2::ownsPort(uint8_t serialPort)
+{
+    return srxl2Owner && srxl2Owner->port == serialPort;
+}
+
 #if defined(CONFIG_IDF_TARGET_ESP32)
 static void resetSmartTxUart(uint32_t baud)
 {

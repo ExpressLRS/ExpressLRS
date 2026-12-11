@@ -8,9 +8,11 @@
  * https://github.com/iNavFlight/inav
  ****/
 
-#include "baro_spl06.h"
+#include "baro_spx06.h"
 
-uint8_t SPL06::oversampleToRegVal(const uint8_t oversamples) const
+uint8_t SPX06::m_chipId = 0;
+
+uint8_t SPX06::oversampleToRegVal(const uint8_t oversamples) const
 {
     switch (oversamples)
     {
@@ -26,7 +28,7 @@ uint8_t SPL06::oversampleToRegVal(const uint8_t oversamples) const
     }
 }
 
-int32_t SPL06::oversampleToScaleFactor(const uint8_t oversamples) const
+int32_t SPX06::oversampleToScaleFactor(const uint8_t oversamples) const
 {
     switch (oversamples)
     {
@@ -42,19 +44,19 @@ int32_t SPL06::oversampleToScaleFactor(const uint8_t oversamples) const
     }
 }
 
-void SPL06::initialize()
+void SPX06::initialize()
 {
     if (m_initialized)
         return;
 
     // Step 1: Load calibration data
     uint8_t status = 0;
-    readRegister(SPL06_MODE_AND_STATUS_REG, &status, sizeof(status));
-    if (((status & SPL06_MEAS_CFG_COEFFS_RDY) == 0) || ((status & SPL06_MEAS_CFG_SENSOR_RDY) == 0))
+    readRegister(SPX06_MODE_AND_STATUS_REG, &status, sizeof(status));
+    if (((status & SPX06_MEAS_CFG_COEFFS_RDY) == 0) || ((status & SPX06_MEAS_CFG_SENSOR_RDY) == 0))
         return;
 
-    uint8_t caldata[SPL06_CALIB_COEFFS_LEN];
-    readRegister(SPL06_CALIB_COEFFS_START, caldata, sizeof(caldata));
+    uint8_t caldata[SPX06_CALIB_COEFFS_LEN_SPA06];
+    readRegister(SPX06_CALIB_COEFFS_START, caldata, isSPA06() ? SPX06_CALIB_COEFFS_LEN_SPA06 : SPX06_CALIB_COEFFS_LEN_SPL06);
 
     m_calib.c0 = (caldata[0] & 0x80 ? 0xF000 : 0) | ((uint16_t)caldata[0] << 4) | (((uint16_t)caldata[1] & 0xF0) >> 4);
     m_calib.c1 = ((caldata[1] & 0x8 ? 0xF000 : 0) | ((uint16_t)caldata[1] & 0x0F) << 8) | (uint16_t)caldata[2];
@@ -65,46 +67,53 @@ void SPL06::initialize()
     m_calib.c20 = ((uint16_t)caldata[12] << 8) | (uint16_t)caldata[13];
     m_calib.c21 = ((uint16_t)caldata[14] << 8) | (uint16_t)caldata[15];
     m_calib.c30 = ((uint16_t)caldata[16] << 8) | (uint16_t)caldata[17];
+    if (isSPA06())
+    {
+        m_calib.c31 = (caldata[18] & 0x80 ? 0xF000 : 0) | ((uint16_t)caldata[18] << 4) | (((uint16_t)caldata[19] & 0xF0) >> 4);
+        m_calib.c40 = (caldata[19] & 0x8 ? 0xF000 : 0) | (((uint16_t)caldata[19] & 0x0F) << 8) | (uint16_t)caldata[20];
+    }
 
     // Step 2: Set up oversampling and FIFO
     uint8_t reg_value;
-    reg_value = SPL06_TEMP_USE_EXT_SENSOR | oversampleToRegVal(OVERSAMPLING_TEMPERATURE);
-    writeRegister(SPL06_TEMPERATURE_CFG_REG, &reg_value, sizeof(reg_value));
+    reg_value = oversampleToRegVal(OVERSAMPLING_TEMPERATURE);
+    if (!isSPA06())
+        reg_value |= SPX06_TEMP_USE_EXT_SENSOR;
+    writeRegister(SPX06_TEMPERATURE_CFG_REG, &reg_value, sizeof(reg_value));
 
     reg_value = oversampleToRegVal(OVERSAMPLING_PRESSURE);
-    writeRegister(SPL06_PRESSURE_CFG_REG, &reg_value, sizeof(reg_value));
+    writeRegister(SPX06_PRESSURE_CFG_REG, &reg_value, sizeof(reg_value));
 
     reg_value = 0;
     if (OVERSAMPLING_TEMPERATURE > 8)
-        reg_value |= SPL06_TEMPERATURE_RESULT_BIT_SHIFT;
+        reg_value |= SPX06_TEMPERATURE_RESULT_BIT_SHIFT;
     if (OVERSAMPLING_PRESSURE > 8)
-        reg_value |= SPL06_PRESSURE_RESULT_BIT_SHIFT;
-    writeRegister(SPL06_INT_AND_FIFO_CFG_REG, &reg_value, sizeof(reg_value));
+        reg_value |= SPX06_PRESSURE_RESULT_BIT_SHIFT;
+    writeRegister(SPX06_INT_AND_FIFO_CFG_REG, &reg_value, sizeof(reg_value));
 
     // Done!
     m_initialized = true;
 }
 
-uint8_t SPL06::getTemperatureDuration()
+uint8_t SPX06::getTemperatureDuration()
 {
-    return SPL06_MEASUREMENT_TIME(OVERSAMPLING_TEMPERATURE);
+    return SPX06_MEASUREMENT_TIME(OVERSAMPLING_TEMPERATURE);
 }
 
-void SPL06::startTemperature()
+void SPX06::startTemperature()
 {
-    uint8_t reg_value = SPL06_MEAS_TEMPERATURE;
-    writeRegister(SPL06_MODE_AND_STATUS_REG, &reg_value, sizeof(reg_value));
+    uint8_t reg_value = SPX06_MEAS_TEMPERATURE;
+    writeRegister(SPX06_MODE_AND_STATUS_REG, &reg_value, sizeof(reg_value));
 }
 
-int32_t SPL06::getTemperature()
+int32_t SPX06::getTemperature()
 {
     uint8_t status;
-    readRegister(SPL06_MODE_AND_STATUS_REG, &status, sizeof(status));
-    if ((status & SPL06_MEAS_CFG_TEMPERATURE_RDY) == 0)
+    readRegister(SPX06_MODE_AND_STATUS_REG, &status, sizeof(status));
+    if ((status & SPX06_MEAS_CFG_TEMPERATURE_RDY) == 0)
         return TEMPERATURE_INVALID;
 
-    uint8_t data[SPL06_TEMPERATURE_LEN];
-    readRegister(SPL06_TEMPERATURE_START_REG, data, sizeof(data));
+    uint8_t data[SPX06_TEMPERATURE_LEN];
+    readRegister(SPX06_TEMPERATURE_START_REG, data, sizeof(data));
 
     // Unpack and descale
     int32_t uncorr_temp = (int32_t)((data[0] & 0x80 ? 0xFF000000 : 0) | (((uint32_t)(data[0])) << 16) | (((uint32_t)(data[1])) << 8) | ((uint32_t)data[2]));
@@ -116,52 +125,50 @@ int32_t SPL06::getTemperature()
     return temp_comp * 100;
 }
 
-uint8_t SPL06::getPressureDuration()
+uint8_t SPX06::getPressureDuration()
 {
-    return SPL06_MEASUREMENT_TIME(OVERSAMPLING_PRESSURE);
+    return SPX06_MEASUREMENT_TIME(OVERSAMPLING_PRESSURE);
 }
 
-void SPL06::startPressure()
+void SPX06::startPressure()
 {
-    uint8_t reg_value = SPL06_MEAS_PRESSURE;
-    writeRegister(SPL06_MODE_AND_STATUS_REG, &reg_value, sizeof(reg_value));
+    uint8_t reg_value = SPX06_MEAS_PRESSURE;
+    writeRegister(SPX06_MODE_AND_STATUS_REG, &reg_value, sizeof(reg_value));
 }
 
-uint32_t SPL06::getPressure()
+uint32_t SPX06::getPressure()
 {
     uint8_t status;
-    readRegister(SPL06_MODE_AND_STATUS_REG, &status, sizeof(status));
-    if ((status & SPL06_MEAS_CFG_PRESSURE_RDY) == 0)
+    readRegister(SPX06_MODE_AND_STATUS_REG, &status, sizeof(status));
+    if ((status & SPX06_MEAS_CFG_PRESSURE_RDY) == 0)
         return PRESSURE_INVALID;
 
-    uint8_t data[SPL06_PRESSURE_LEN];
-    readRegister(SPL06_PRESSURE_START_REG, data, sizeof(data));
+    uint8_t data[SPX06_PRESSURE_LEN];
+    readRegister(SPX06_PRESSURE_START_REG, data, sizeof(data));
 
     // Unpack and descale
     int32_t uncorr_press = (int32_t)((data[0] & 0x80 ? 0xFF000000 : 0) | (((uint32_t)(data[0])) << 16) | (((uint32_t)(data[1])) << 8) | ((uint32_t)data[2]));
     const float p_raw_sc = (float)uncorr_press / oversampleToScaleFactor(OVERSAMPLING_PRESSURE);
 
     // Adjust for calibration and temperature
-    const float pressure_cal = (float)m_calib.c00 + p_raw_sc * ((float)m_calib.c10 + p_raw_sc * ((float)m_calib.c20 + p_raw_sc * m_calib.c30));
-    const float p_temp_comp = m_temperatureLast * ((float)m_calib.c01 + p_raw_sc * ((float)m_calib.c11 + p_raw_sc * m_calib.c21));
+    const float pressure_cal = (float)m_calib.c00 + p_raw_sc * ((float)m_calib.c10 + p_raw_sc * ((float)m_calib.c20 + p_raw_sc * ((float)m_calib.c30 + p_raw_sc * m_calib.c40)));
+    const float p_temp_comp = m_temperatureLast * ((float)m_calib.c01 + p_raw_sc * ((float)m_calib.c11 + p_raw_sc * ((float)m_calib.c21 + p_raw_sc * m_calib.c31)));
 
     return (pressure_cal + p_temp_comp) * 10.0;
 }
 
-bool SPL06::detect()
+bool SPX06::detect()
 {
     // Assumes Wire.begin() has already been called
-    uint8_t chipid = 0;
-
-    // SPL06 can have two addresses based on the SDO pin.
-    // check primary address
-    m_address = SPL06_I2C_ADDR;
-    readRegister(SPL06_CHIP_ID_REG, &chipid, sizeof(chipid));
-    if (chipid == SPL06_DEFAULT_CHIP_ID)
-        return true;
-
-    // check alternate address
-    m_address = SPL06_I2C_ADDR_ALT;
-    readRegister(SPL06_CHIP_ID_REG, &chipid, sizeof(chipid));
-    return chipid == SPL06_DEFAULT_CHIP_ID;
+    // Two possible addresses based on the SDO pin
+    const uint8_t addresses[] = { SPX06_I2C_ADDR, SPX06_I2C_ADDR_ALT };
+    for (uint8_t address : addresses)
+    {
+        m_address = address;
+        m_chipId = 0;
+        readRegister(SPX06_CHIP_ID_REG, &m_chipId, sizeof(m_chipId));
+        if (m_chipId == SPX06_CHIP_ID_SPL06 || m_chipId == SPX06_CHIP_ID_SPA06)
+            return true;
+    }
+    return false;
 }

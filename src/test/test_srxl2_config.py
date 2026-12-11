@@ -46,7 +46,6 @@ def check():
 #include <cstdlib>
 #include <algorithm>
 #include <functional>
-#include <vector>
 #include <string>
 #include <ArduinoJson.h>
 #define TARGET_RX
@@ -56,8 +55,6 @@ def check():
 #define UNDEF_PIN -1
 #define U0TXD_GPIO_NUM 1
 #define U0RXD_GPIO_NUM 3
-#define RX1 15
-#define TX1 16
 #define UID_LEN 6
 #define STR_EMPTYSPACE " "
 #define CRSF_TEXT_SELECTION 9
@@ -111,13 +108,7 @@ struct propertiesCommon { const char *name; int type; };
 struct selectionParameter { propertiesCommon common; uint8_t value; const char *options; const char *unit; };
 struct { struct { struct { uint8_t value = 1; } u; } properties; } luaMappingChannelOut;
 selectionParameter luaMappingOutputMode = {};
-unsigned reconfigured = 0, reconfigured1 = 0;
-std::vector<std::function<void()>> deferred;
-void deferExecutionMillis(unsigned delay, std::function<void()> callback) {
-    assert(delay == 100); deferred.push_back(callback);
-}
-void reconfigureSerial() { ++reconfigured; }
-void reconfigureSerial1() { ++reconfigured1; }
+void commitConfig() { config.Commit(); }
 std::function<void(propertiesCommon *, uint8_t)> changePrimary, changeSecondary;
 void registerParameter(selectionParameter *parameter, std::function<void(propertiesCommon *, uint8_t)> callback) {
     if (!strcmp(parameter->common.name, "Protocol")) changePrimary = callback;
@@ -131,11 +122,6 @@ static void reset() {
     pinCount = 4; noSerialPins = pwmOnly = firmwareOptions.is_airport = false;
     config.channels[0].val.mode = config.channels[1].val.mode = somSerial;
     config.channels[2].val.mode = somSerial1TX;
-    deferred.clear(); reconfigured = reconfigured1 = 0;
-}
-static void runDefers() {
-    auto callbacks = deferred; deferred.clear();
-    for (auto callback : callbacks) callback();
 }
 static void submit(JsonDocument &document, unsigned expectedStatus) {
     AsyncWebServerRequest request;
@@ -148,7 +134,7 @@ static void submit(JsonDocument &document, unsigned expectedStatus) {
 static void assertUnchanged(eSerialProtocol primary, eSerial1Protocol secondary) {
     assert(config.primary == primary && config.secondary == secondary);
     assert(config.model == 7 && config.uid[0] == 0);
-    assert(config.writes == 0 && config.commits == 0 && deferred.empty());
+    assert(config.writes == 0 && config.commits == 0);
 }
 static void checkHttp() {
     // Final pair validation permits a complete move in either setter order.
@@ -205,24 +191,20 @@ static void checkHttp() {
     mapping.add(uint32_t(10) << 16); mapping.add(uint32_t(10) << 16);
     mapping.add(uint32_t(15) << 16); mapping.add(0);
     submit(proposal, 400); assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF);
-    for (unsigned protocol : {1u, 3u}) {
+    for (unsigned protocol : {1u, 3u, 7u, 11u, 12u}) {
         reset(); pinCount = 0; primaryTx = 16; secondaryTx = secondaryRx = -1;
         proposal.clear(); proposal["serial-protocol"] = 11; proposal["serial1-protocol"] = protocol;
-        submit(proposal, 400); assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF);
-        if (protocol == 3) {
-            secondaryRx = 5; // TX-only setup ignores RX, so it still invokes Arduino defaults.
-            submit(proposal, 400); assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF);
-        }
+        submit(proposal, 200); // The upstream guard leaves Serial2 off without its required pins.
     }
-    reset(); pinCount = 0; primaryTx = 15; secondaryTx = secondaryRx = -1;
+    reset(); pinCount = 0; primaryTx = 16; secondaryRx = 16; secondaryTx = -1;
     proposal["serial1-protocol"] = 3;
-    submit(proposal, 400); assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF); // Inferred RX is owned too.
-    reset(); pinCount = 0; primaryTx = 16; secondaryTx = secondaryRx = -1;
-    proposal["serial1-protocol"] = 11;
-    submit(proposal, 200); // GPS with no RX remains inactive and cannot conflict.
-    reset(); pinCount = 0; primaryTx = 16; secondaryTx = 17; secondaryRx = -1;
+    submit(proposal, 200); // SBUS needs TX, so it cannot claim its configured RX.
+    reset(); pinCount = 0; primaryTx = 16; secondaryRx = 16; secondaryTx = -1;
+    proposal["serial1-protocol"] = 1;
+    submit(proposal, 400); assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF); // CRSF uses RX alone.
+    reset(); pinCount = 0; primaryTx = 16; secondaryTx = 16; secondaryRx = -1;
     proposal["serial1-protocol"] = 3;
-    submit(proposal, 200); // An explicit distinct TX avoids defaults.
+    submit(proposal, 400); assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF); // SBUS claims its TX.
     std::puts("HTTP: final-pair moves, candidate PWM, disabled primary, AirPort, and pre-mutation rejection passed");
 }
 static void checkLua() {
@@ -230,16 +212,16 @@ static void checkLua() {
     changeSecondary(&luaSerial1Protocol.common, 13);
     assertUnchanged(PROTOCOL_SRXL2, PROTOCOL_SERIAL1_OFF);
     assert(luaSerial1Protocol.value == 0); // CRSF writes call the callback without replacing the parameter value.
-    changePrimary(&luaSerialProtocol.common, 0); assert(deferred.size() == 1);
-    runDefers(); assert(reconfigured == 1);
-    changeSecondary(&luaSerial1Protocol.common, 13); assert(deferred.size() == 1);
-    runDefers(); assert(reconfigured1 == 1 && config.secondary == 13);
+    changePrimary(&luaSerialProtocol.common, 0);
+    assert(config.primary == PROTOCOL_CRSF);
+    changeSecondary(&luaSerial1Protocol.common, 13);
+    assert(config.secondary == PROTOCOL_SERIAL1_SRXL2);
     config.writes = 0;
     changePrimary(&luaSerialProtocol.common, 11);
     assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_SRXL2);
-    changeSecondary(&luaSerial1Protocol.common, 0); runDefers();
-    changePrimary(&luaSerialProtocol.common, 11); runDefers();
-    assert(config.primary == 11 && config.secondary == 0 && reconfigured == 2);
+    changeSecondary(&luaSerial1Protocol.common, 0);
+    changePrimary(&luaSerialProtocol.common, 11);
+    assert(config.primary == PROTOCOL_SRXL2 && config.secondary == PROTOCOL_SERIAL1_OFF);
     reset(); secondaryTx = -1; config.channels[2].val.mode = somSerial1RX;
     changeSecondary(&luaSerial1Protocol.common, 13);
     assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF);
@@ -258,8 +240,7 @@ static void checkLua() {
     reset(); luaMappingChannelOut.properties.u.value = 2;
     luaparamMappingOutputMode(nullptr, som50Hz);
     assert(config.channels[0].val.mode == som50Hz && config.channels[1].val.mode == som50Hz);
-    assert(deferred.size() == 1); // Ordinary stock sibling behavior retained.
-    std::puts("Lua: rejection/refresh, deferred sequential moves, and indirect sibling-mode rejection passed");
+    std::puts("Lua: rejection/refresh, sequential moves, and indirect sibling-mode rejection passed");
 }
 static void checkVisibility() {
     reset(); pinCount = 0;
