@@ -128,6 +128,13 @@ static void servoWrite(uint8_t ch, uint16_t us)
 {
     const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
     const eServoOutputMode chMode = (eServoOutputMode)chConfig->val.mode;
+    if (chMode >= somSerial)
+    {
+        // The output was switched to a serial or I2C pin since the outputs were set up (they are only
+        // set up once). Leave the pin alone: Serial and Serial2 are restarted on it when the change is
+        // committed, the rest takes effect on reboot.
+        return;
+    }
     if (chMode == somDShot || chMode == somDShot3D)
     {
         servoWriteDshot(chMode, ch, us);
