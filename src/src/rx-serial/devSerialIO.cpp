@@ -257,27 +257,23 @@ static int sendRCData(devserial_ctx_t *ctx, uint32_t *localChannelData, bool loc
     {
         noInterrupts();
     }
-    bool missed = ctx->frameMissed;
+    const bool missed = ctx->frameMissed;
     ctx->frameMissed = false;
-    bool available = ctx->frameAvailable;
+    const bool available = ctx->frameAvailable;
     ctx->frameAvailable = false;
-    const bool complete = OtaIsChannelDataComplete(ChannelData);
+    // The flags are only set while ChannelData is complete. If it is incomplete now, it
+    // was reset after they were set (re-sync or switch mode change), so they refer to
+    // channel values that no longer exist.
+    const bool stale = !OtaIsChannelDataComplete(ChannelData);
     if (lockFlags)
     {
         copyChannelData(localChannelData);
         interrupts();
     }
 
-    // Neither a missed packet nor a frame flagged before ChannelData was reset
-    // is a reason to send channels that have not all been received yet
-    if (!complete)
-    {
-        missed = false;
-        available = false;
-    }
-
-    const bool sendChannels = available && confirmFrameAvailable(ctx);
-    return (*(ctx->io))->sendRCFrame(sendChannels, missed, localChannelData);
+    const bool sendChannels = !stale && available && confirmFrameAvailable(ctx);
+    const bool reportMissed = !stale && missed;
+    return (*(ctx->io))->sendRCFrame(sendChannels, reportMissed, localChannelData);
 }
 
 static bool sendsImmediateRC(devserial_ctx_t *ctx)
