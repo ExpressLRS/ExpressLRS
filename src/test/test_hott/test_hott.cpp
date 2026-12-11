@@ -13,11 +13,13 @@ connectionState_e connectionState = connected;
 bool crsfBatterySensorDetected = false;
 bool crsfBaroSensorDetected = false;
 
-// crsf_protocol.h only provides htobe24 for non-Linux (firmware) builds
+// crsf_protocol.h only provides htobe24 for non-Linux builds (firmware, and native on macOS)
+#if defined(__linux__)
 static inline uint32_t htobe24(uint32_t val)
 {
     return ((val & 0xff) << 16) | (val & 0xff00) | ((val >> 16) & 0xff);
 }
+#endif
 
 using std::min;
 #include "../../src/rx-serial/SerialIO.cpp"

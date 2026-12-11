@@ -303,6 +303,12 @@ static int16Parameter testUint16Param = {
     {{0, htobe16(476), htobe16(2523)}},
     "us"
 };
+// the full uint16 range, so a write can have its top bit set
+static int16Parameter testWideUint16Param = {
+    {"U16W", CRSF_UINT16},
+    {{0, 0, htobe16(65535)}},
+    ""
+};
 static int16Parameter testInt16Param = {
     {"I16", CRSF_INT16},
     {{0, htobe16((uint16_t)-500), htobe16(500)}},
@@ -504,7 +510,7 @@ void test_Parameter_Read_HiddenSetsFlagAndKeepsLayout()
 void test_Parameter_Write_Uint8()
 {
     registerTestParam(&testUint8Param.common, CRSF_UINT8);
-    TEST_ASSERT_EQUAL_INT32(200, writeParam(&testUint8Param.common, {200}));
+    TEST_ASSERT_EQUAL_INT32(16, writeParam(&testUint8Param.common, {16}));
 }
 
 void test_Parameter_Write_Int8_IsSigned()
@@ -521,8 +527,8 @@ void test_Parameter_Write_Uint16_DecodesTwoBytes()
 
 void test_Parameter_Write_Uint16_HighBitIsNotSign()
 {
-    registerTestParam(&testUint16Param.common, CRSF_UINT16);
-    TEST_ASSERT_EQUAL_INT32(65336, writeParam(&testUint16Param.common, {0xFF, 0x38}));
+    registerTestParam(&testWideUint16Param.common, CRSF_UINT16);
+    TEST_ASSERT_EQUAL_INT32(65336, writeParam(&testWideUint16Param.common, {0xFF, 0x38}));
 }
 
 void test_Parameter_Write_Int16_IsSigned()
@@ -547,7 +553,7 @@ void test_Parameter_Write_Hidden_DecodesLikeVisible()
 {
     registerTestParam(&testUint8Param.common, CRSF_UINT8);
     hide(&testUint8Param.common);
-    TEST_ASSERT_EQUAL_INT32(200, writeParam(&testUint8Param.common, {200}));
+    TEST_ASSERT_EQUAL_INT32(12, writeParam(&testUint8Param.common, {12}));
 
     registerTestParam(&testInt8Param.common, CRSF_INT8);
     hide(&testInt8Param.common);

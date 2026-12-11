@@ -19,3 +19,5 @@ typedef struct action {
 
 void registerButtonFunction(action_e action, ButtonAction_fn function);
 size_t button_GetActionCnt();
+// Stop reading GPIO_PIN_BUTTON because another device (e.g. PWM output) now drives it
+void buttonReleasePin();
