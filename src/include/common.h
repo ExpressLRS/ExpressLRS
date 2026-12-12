@@ -205,8 +205,11 @@ enum eServoOutputMode : uint8_t
     somSCL,         // 11: I2C clock signal
     somSDA,         // 12: I2C data line
     somPwm,         // 13: true PWM mode (NOT SUPPORTED)
-    somSerial1RX,   // 14: secondary Serial RX
-    somSerial1TX,   // 15: secondary Serial TX
+    somSerial1RX,   // 14: secondary Serial RX (Serial2, UART1)
+    somSerial1TX,   // 15: secondary Serial TX (Serial2, UART1)
+    // Modes from 16 on need the fifth mode bit (rx_config_pwm_t modeHigh)
+    somSerial2RX,   // 16: tertiary Serial RX (Serial3, UART2)
+    somSerial2TX,   // 17: tertiary Serial TX (Serial3, UART2)
 };
 
 enum eServoOutputFailsafeMode : uint8_t
@@ -233,6 +236,7 @@ enum eSerialProtocol : uint8_t
 };
 
 #if defined(PLATFORM_ESP32)
+// Protocols of the secondary serial ports (Serial2 and Serial3)
 enum eSerial1Protocol : uint8_t
 {
     // Values are persisted in rx_config_t; append new protocols only.
