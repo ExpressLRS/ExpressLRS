@@ -11,6 +11,12 @@ class HalfDuplex
 {
 public:
     HalfDuplex(int8_t pin, uint8_t uartNum);
+    // Disconnect the pin from the UART RX input. HardwareSerial::end() only detaches the pins it
+    // was begun with, and a half-duplex UART is begun without an RX pin, so the route set by
+    // setRX() would stay and loop the next protocol's TX output back into its RX.
+    ~HalfDuplex();
+    HalfDuplex(const HalfDuplex &) = delete;
+    HalfDuplex &operator=(const HalfDuplex &) = delete;
 
     // Route the UART TX output to the pin, idle level high
     void setTX() const;

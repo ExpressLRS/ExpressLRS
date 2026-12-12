@@ -38,6 +38,12 @@ HalfDuplex::HalfDuplex(int8_t pin, uint8_t uartNum)
 {
 }
 
+HalfDuplex::~HalfDuplex()
+{
+    // Feed the RX input a constant high (idle) level instead of the pin
+    pinMatrixInDetach(rxSignal, true, false);
+}
+
 void HalfDuplex::setTX() const
 {
     pinMode(pin, OUTPUT);
