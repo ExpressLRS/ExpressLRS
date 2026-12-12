@@ -48,14 +48,14 @@ def strip_float_stdio_link_flags():
         stripped.append(flag)
     env.Replace(LINKFLAGS=stripped)
 
-if platform in ['espressif8266']:
-    strip_float_stdio_link_flags()
-
 # Apple's linker refuses pointers in packed (1-byte aligned) structs, such as the CRSF
 # parameters, when it stores them as chained fixups. The native tests run on the
 # host, so turn chained fixups off there; GNU ld on Linux doesn't know the option.
 if platform == 'native' and sys.platform == 'darwin':
     env.Append(LINKFLAGS=['-Wl,-no_fixup_chains'])
+
+if platform in ['espressif8266']:
+    strip_float_stdio_link_flags()
     if "_WIFI" in target_name:
         env.Replace(UPLOAD_PROTOCOL="custom")
         env.Replace(UPLOADCMD=upload_via_esp8266_backpack.on_upload)
