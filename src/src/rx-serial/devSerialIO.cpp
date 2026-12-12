@@ -9,15 +9,14 @@
 #include "crsf_protocol.h"
 #include "device.h"
 #include "devWIFI.h"
+#include "SecondarySerial.h"
 
 #define NO_SERIALIO_INTERVAL 1000
 
+class SecondarySerial;  // only defined on the ESP32, the ESP8285 has no secondary serial port
+
 extern SerialIO *serialIO;
 extern void reconfigureSerial();
-#if defined(PLATFORM_ESP32)
-extern SerialIO *serial1IO;
-extern void reconfigureSerial1();
-#endif
 
 enum teamraceOutputInhibitState_e {
     troiPass = 0,               // Allow all packets through, normal operation
@@ -28,9 +27,7 @@ enum teamraceOutputInhibitState_e {
 
 typedef struct devserial_ctx_s {
   SerialIO **io;
-  uint8_t (*getProtocol)();
-  uint32_t (*getOutputPins)();
-  void (*reconfigure)();
+  SecondarySerial *port;    // nullptr for Serial (UART0)
   uint8_t protocol;
   uint32_t outputPins;
   bool frameAvailable;
@@ -40,30 +37,41 @@ typedef struct devserial_ctx_s {
   teamraceOutputInhibitState_e teamraceOutputInhibitState;
 } devserial_ctx_t;
 
-static devserial_ctx_t serial0;
+enum {
+    SERIAL0_CTX,
 #if defined(PLATFORM_ESP32)
-static devserial_ctx_t serial1;
+    SERIAL1_CTX,
+#if defined(HAS_SERIAL3)
+    SERIAL2_CTX,
 #endif
+#endif
+    SERIAL_CTX_COUNT
+};
+
+static devserial_ctx_t serialCtx[SERIAL_CTX_COUNT] = {
+    {.io = &serialIO, .port = nullptr},
+#if defined(PLATFORM_ESP32)
+    {.io = &serial1Port.io, .port = &serial1Port},
+#if defined(HAS_SERIAL3)
+    {.io = &serial2Port.io, .port = &serial2Port},
+#endif
+#endif
+};
 
 void ICACHE_RAM_ATTR crsfRCFrameAvailable()
 {
-    serial0.frameAvailable = true;
-#if defined(PLATFORM_ESP32)
-    serial1.frameAvailable = true;
-#endif
+    for (auto &ctx : serialCtx)
+    {
+        ctx.frameAvailable = true;
+    }
 }
 
 void ICACHE_RAM_ATTR crsfRCFrameMissed()
 {
-    serial0.frameMissed = true;
-#if defined(PLATFORM_ESP32)
-    serial1.frameMissed = true;
-#endif
-}
-
-static uint8_t getSerial0Protocol()
-{
-    return config.GetSerialProtocol();
+    for (auto &ctx : serialCtx)
+    {
+        ctx.frameMissed = true;
+    }
 }
 
 // One bit per output that is set to this mode
@@ -72,7 +80,7 @@ static uint32_t getOutputsInMode(eServoOutputMode mode)
     uint32_t outputs = 0;
     for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ch++)
     {
-        if (config.GetPwmChannel(ch)->val.mode == mode)
+        if (config.GetPwmChannel(ch)->getMode() == mode)
         {
             outputs |= 1UL << ch;
         }
@@ -80,43 +88,46 @@ static uint32_t getOutputsInMode(eServoOutputMode mode)
     return outputs;
 }
 
-static uint32_t getSerial0OutputPins()
+static uint8_t getProtocol(const devserial_ctx_t *ctx)
 {
+#if defined(PLATFORM_ESP32)
+    if (ctx->port != nullptr)
+    {
+        return ctx->port->getProtocol();
+    }
+#endif
+    return config.GetSerialProtocol();
+}
+
+static uint32_t getOutputPins(const devserial_ctx_t *ctx)
+{
+#if defined(PLATFORM_ESP32)
+    if (ctx->port != nullptr)
+    {
+        static_assert(PWM_MAX_CHANNELS <= 16, "RX and TX outputs are packed into one uint32_t");
+        return getOutputsInMode(ctx->port->getRxMode()) | (getOutputsInMode(ctx->port->getTxMode()) << 16);
+    }
+#endif
     return getOutputsInMode(somSerial);
 }
 
-#if defined(PLATFORM_ESP32)
-static uint8_t getSerial1Protocol()
+static void reconfigure(const devserial_ctx_t *ctx)
 {
-    return config.GetSerial1Protocol();
+#if defined(PLATFORM_ESP32)
+    if (ctx->port != nullptr)
+    {
+        ctx->port->reconfigure();
+        return;
+    }
+#endif
+    reconfigureSerial();
 }
 
-static uint32_t getSerial1OutputPins()
+static int start(devserial_ctx_t *ctx)
 {
-    static_assert(PWM_MAX_CHANNELS <= 16, "RX and TX outputs are packed into one uint32_t");
-    return getOutputsInMode(somSerial1RX) | (getOutputsInMode(somSerial1TX) << 16);
-}
-#endif
-
-static int start()
-{
-    serial0.io = &serialIO;
-    serial0.getProtocol = getSerial0Protocol;
-    serial0.getOutputPins = getSerial0OutputPins;
-    serial0.reconfigure = reconfigureSerial;
-    serial0.protocol = getSerial0Protocol();
-    serial0.outputPins = getSerial0OutputPins();
-    serial0.lastConnectionState = disconnected;
-#if defined(PLATFORM_ESP32)
-    serial1.io = &serial1IO;
-    serial1.getProtocol = getSerial1Protocol;
-    serial1.getOutputPins = getSerial1OutputPins;
-    serial1.reconfigure = reconfigureSerial1;
-    serial1.protocol = getSerial1Protocol();
-    serial1.outputPins = getSerial1OutputPins();
-    serial1.lastConnectionState = disconnected;
-#endif
-
+    ctx->protocol = getProtocol(ctx);
+    ctx->outputPins = getOutputPins(ctx);
+    ctx->lastConnectionState = disconnected;
     return DURATION_IMMEDIATELY;
 }
 
@@ -127,13 +138,13 @@ static int event(devserial_ctx_t *ctx)
     // The serial protocol or the outputs used as its pins changed and have been committed to
     // config, replace the SerialIO. timeout() may have stopped itself if the old SerialIO sends
     // RC frames itself, so restart it for the new one
-    const uint8_t protocol = ctx->getProtocol();
-    const uint32_t outputPins = ctx->getOutputPins();
+    const uint8_t protocol = getProtocol(ctx);
+    const uint32_t outputPins = getOutputPins(ctx);
     if (ctx->protocol != protocol || ctx->outputPins != outputPins)
     {
         ctx->protocol = protocol;
         ctx->outputPins = outputPins;
-        ctx->reconfigure();
+        reconfigure(ctx);
         restartTimeout = true;
     }
 
@@ -158,18 +169,6 @@ static int event(devserial_ctx_t *ctx)
     }
     return DURATION_IGNORE;
 }
-
-static int event0()
-{
-    return event(&serial0);
-}
-
-#if defined(PLATFORM_ESP32)
-static int event1()
-{
-    return event(&serial1);
-}
-#endif
 
 /***
  * @brief: Convert the current TeamraceChannel value to the appropriate config value for comparison
@@ -324,13 +323,12 @@ void sendImmediateRC()
         return;
     }
 
-    const bool sendSerial0 = sendsImmediateRC(&serial0);
-#if defined(PLATFORM_ESP32)
-    const bool sendSerial1 = sendsImmediateRC(&serial1);
-#else
-    constexpr bool sendSerial1 = false;
-#endif
-    if (!sendSerial0 && !sendSerial1)
+    bool sendAny = false;
+    for (auto &ctx : serialCtx)
+    {
+        sendAny |= sendsImmediateRC(&ctx);
+    }
+    if (!sendAny)
     {
         return;
     }
@@ -338,35 +336,28 @@ void sendImmediateRC()
     WORD_ALIGNED_ATTR uint32_t localChannelData[CRSF_NUM_CHANNELS];
     copyChannelData(localChannelData);
 
-    if (sendSerial0)
+    for (auto &ctx : serialCtx)
     {
-        sendRCData(&serial0, localChannelData, false);
+        if (sendsImmediateRC(&ctx))
+        {
+            sendRCData(&ctx, localChannelData, false);
+        }
     }
-#if defined(PLATFORM_ESP32)
-    if (sendSerial1)
-    {
-        sendRCData(&serial1, localChannelData, false);
-    }
-#endif
 }
 
 void handleSerialIO()
 {
     // still get telemetry and send link stats if there's no model match
-    if (serial0.io != nullptr && *(serial0.io) != nullptr)
+    for (auto &ctx : serialCtx)
     {
-        (*(serial0.io))->processSerialInput();
-        (*(serial0.io))->sendQueuedData((*(serial0.io))->getMaxSerialWriteSize());
+        SerialIO *io = *(ctx.io);
+        if (io != nullptr)
+        {
+            io->processSerialInput();
+            io->sendQueuedData(io->getMaxSerialWriteSize());
+        }
     }
-#if defined(PLATFORM_ESP32)
-    if (serial1.io != nullptr && *(serial1.io) != nullptr)
-    {
-        (*(serial1.io))->processSerialInput();
-        (*(serial1.io))->sendQueuedData((*(serial1.io))->getMaxSerialWriteSize());
-    }
-#endif
 }
-
 static int timeout(devserial_ctx_t *ctx)
 {
     if (*(ctx->io) == nullptr)
@@ -384,34 +375,24 @@ static int timeout(devserial_ctx_t *ctx)
     return sendRCData(ctx, localChannelData, true);
 }
 
-static int timeout0()
-{
-    return timeout(&serial0);
+template<int N> static int startN() { return start(&serialCtx[N]); }
+template<int N> static int eventN() { return event(&serialCtx[N]); }
+template<int N> static int timeoutN() { return timeout(&serialCtx[N]); }
+
+#define SERIAL_DEVICE(N) { \
+    .initialize = nullptr, \
+    .start = startN<N>, \
+    .event = eventN<N>, \
+    .timeout = timeoutN<N>, \
+    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE | EVENT_CONFIG_PWM_CHANGE \
 }
 
+device_t Serial0_device = SERIAL_DEVICE(SERIAL0_CTX);
 #if defined(PLATFORM_ESP32)
-static int timeout1()
-{
-    return timeout(&serial1);
-}
+device_t Serial1_device = SERIAL_DEVICE(SERIAL1_CTX);
+#if defined(HAS_SERIAL3)
+device_t Serial2_device = SERIAL_DEVICE(SERIAL2_CTX);
 #endif
-
-device_t Serial0_device = {
-    .initialize = nullptr,
-    .start = start,
-    .event = event0,
-    .timeout = timeout0,
-    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE | EVENT_CONFIG_PWM_CHANGE
-};
-
-#if defined(PLATFORM_ESP32)
-device_t Serial1_device = {
-    .initialize = nullptr,
-    .start = start,
-    .event = event1,
-    .timeout = timeout1,
-    .subscribe = EVENT_CONNECTION_CHANGED | EVENT_CONFIG_MODEL_CHANGED | EVENT_CONFIG_SERIAL_CHANGE | EVENT_CONFIG_PWM_CHANGE
-};
 #endif
 
 #endif

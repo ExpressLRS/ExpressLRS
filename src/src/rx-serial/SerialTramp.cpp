@@ -2,48 +2,30 @@
 
 #include "freqTable.h"
 #include "msptypes.h"
-#if defined(PLATFORM_ESP32)
-#include <hal/uart_ll.h>
-#endif
-
 #define TRAMP_FRAME_SIZE 16
 #define TRAMP_HEADER 0x0F
 // check value for MSP_SET_VTX_CONFIG to determine if the value is encoded
 // band/channel or frequency in MHz (3 bits for the band and 3 bits for the channel)
 #define VTXCOMMON_MSP_BANDCHAN_CHKVAL ((uint16_t)((7 << 3) + 7))
 
-SerialTramp::SerialTramp(Stream &out, Stream &in, int8_t serial1TXpin) : SerialIO(&out, &in)
+SerialTramp::SerialTramp(Stream &out, Stream &in, int8_t halfDuplexPin, uint8_t uartNum)
+    : SerialIO(&out, &in)
+#if defined(PLATFORM_ESP32)
+    , halfDuplex(halfDuplexPin, uartNum)
+#endif
 {
 #if defined(PLATFORM_ESP32)
-    // we are on UART1, use Serial1 TX assigned pin for half-duplex
-    UTXDoutIdx = U1TXD_OUT_IDX;
-    URXDinIdx = U1RXD_IN_IDX;
-    halfDuplexPin = serial1TXpin;
+    halfDuplex.setRX();
+#else
+    (void)halfDuplexPin;
+    (void)uartNum;
 #endif
-    setRXMode();
     crsfRouter.addConnector(this);
 }
 
  SerialTramp::~SerialTramp()
 {
     crsfRouter.removeConnector(this);
-}
-
-void SerialTramp::setTXMode() const
-{
-#if defined(PLATFORM_ESP32)
-    pinMode(halfDuplexPin, OUTPUT);                                 // set half-duplex GPIO to OUTPUT
-    digitalWrite(halfDuplexPin, HIGH);                              // set half-duplex GPIO to high level
-    pinMatrixOutAttach(halfDuplexPin, UTXDoutIdx, false, false);    // attach GPIO as output of UART TX
-#endif
-}
-
-void SerialTramp::setRXMode() const
-{
-#if defined(PLATFORM_ESP32)
-    pinMode(halfDuplexPin, INPUT_PULLUP);                           // set half-duplex GPIO to INPUT
-    pinMatrixInAttach(halfDuplexPin, URXDinIdx, false);             // attach half-duplex GPIO as input to UART RX
-#endif
 }
 
 // Calculate tramp protocol checksum of the provided buffer
@@ -69,13 +51,13 @@ void SerialTramp::sendQueuedData(uint32_t maxBytesToSend)
         uint8_t frame[frameSize];
         _fifo.popBytes(frame, frameSize);
         _fifo.unlock();
-        setTXMode();
+        halfDuplex.setTX();
         _outputPort->write(frame, frameSize);
         bytesWritten += frameSize;
         lastSendTime = millis();
     }
-    if (uart_ll_is_tx_idle(UART_LL_GET_HW(1))) {
-        setRXMode();
+    if (halfDuplex.isTxIdle()) {
+        halfDuplex.setRX();
     }
 #endif
 }

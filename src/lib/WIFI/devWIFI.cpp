@@ -572,6 +572,13 @@ static void GetConfiguration(AsyncWebServerRequest *request)
       cfg["serial1-protocol"] = config.GetSerial1Protocol();
     }
     #endif
+    #if defined(HAS_SERIAL3)
+    // The web UI shows Serial3 only when this is present: its pages are shared with targets without UART2
+    if ((GPIO_PIN_SERIAL2_RX != UNDEF_PIN && GPIO_PIN_SERIAL2_TX != UNDEF_PIN) || GPIO_PIN_PWM_OUTPUTS_COUNT > 0)
+    {
+      cfg["serial2-protocol"] = config.GetSerial2Protocol();
+    }
+    #endif
     cfg["sbus-failsafe"] = config.GetFailsafeMode();
     cfg["modelid"] = config.GetModelId();
     cfg["force-tlm"] = config.GetForceTlmOff();
@@ -581,7 +588,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
       const auto channel = cfg["pwm"][ch].to<JsonObject>();
       channel["config"] = config.GetPwmChannel(ch)->raw;
       channel["pin"] = GPIO_PIN_PWM_OUTPUTS[ch];
-      uint8_t features = 0;
+      uint16_t features = 0;
       auto pin = GPIO_PIN_PWM_OUTPUTS[ch];
       if (!OPT_PWM_OUT_ONLY)
       {
@@ -601,6 +608,15 @@ static void GetConfiguration(AsyncWebServerRequest *request)
                  (!(features & 1) && !(features & 2))) features |= 96; // Both Serial1 RX/TX supported (on any pin if not already featured for Serial 1)
       }
       #endif
+      #if defined(HAS_SERIAL3)
+      if (!OPT_PWM_OUT_ONLY)
+      {
+        if (pin == GPIO_PIN_SERIAL2_RX) features |= 128;  // SERIAL2 (Serial3) RX supported (only on this pin)
+        else if (pin == GPIO_PIN_SERIAL2_TX) features |= 256;  // SERIAL2 (Serial3) TX supported (only on this pin)
+        else if ((GPIO_PIN_SERIAL2_RX == UNDEF_PIN || GPIO_PIN_SERIAL2_TX == UNDEF_PIN) &&
+                 (!(features & 1) && !(features & 2))) features |= 384; // Both Serial2 RX/TX supported (on any pin if not already featured for Serial 1)
+      }
+      #endif
       channel["features"] = features;
     }
     if (GPIO_PIN_RCSIGNAL_RX != UNDEF_PIN && GPIO_PIN_RCSIGNAL_TX != UNDEF_PIN)
@@ -610,6 +626,9 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     settings["has_gps"] = config.GetSerialProtocol() == PROTOCOL_GPS
     #if defined(PLATFORM_ESP32)
         || config.GetSerial1Protocol() == PROTOCOL_SERIAL1_GPS
+    #endif
+    #if defined(HAS_SERIAL3)
+        || config.GetSerial2Protocol() == PROTOCOL_SERIAL1_GPS
     #endif
         ;
     #endif
@@ -789,6 +808,10 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
   uint8_t protocol1 = json["serial1-protocol"] | 0;
   config.SetSerial1Protocol((eSerial1Protocol)protocol1);
 #endif
+#if defined(HAS_SERIAL3)
+  uint8_t protocol2 = json["serial2-protocol"] | 0;
+  config.SetSerial2Protocol((eSerial1Protocol)protocol2);
+#endif
 
   uint8_t failsafe = json["sbus-failsafe"] | 0;
   config.SetFailsafeMode((eFailsafeMode)failsafe);
@@ -808,11 +831,10 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
   {
     rx_config_pwm_t pwmChannel;
     pwmChannel.raw = pwm[channel];
-    if (OPT_PWM_OUT_ONLY &&
-        (pwmChannel.val.mode == somSerial || pwmChannel.val.mode == somSCL || pwmChannel.val.mode == somSDA ||
-         pwmChannel.val.mode == somSerial1RX || pwmChannel.val.mode == somSerial1TX))
+    // Serial and I2C modes (and the unsupported somPwm)
+    if (OPT_PWM_OUT_ONLY && pwmChannel.getMode() >= somSerial)
     {
-      pwmChannel.val.mode = som50Hz;
+      pwmChannel.setMode(som50Hz);
     }
     //DBGLN("PWMch(%u)=%u", channel, val);
     config.SetPwmChannelRaw(channel, pwmChannel.raw);

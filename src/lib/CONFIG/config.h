@@ -228,21 +228,25 @@ typedef union {
         uint32_t failsafe:11,    // us output during failsafe +476 (e.g. 1024 here would be 1500us)
                  inputChannel:4, // 0-based input channel
                  inverted:1,     // invert channel output
-                 mode:4,         // Output mode (eServoOutputMode)
+                 mode:4,         // Output mode (eServoOutputMode), low 4 bits, use getMode()/setMode()
                  stretched:1,    // expand the channel input to 500us - 2500us
                  narrow:1,       // Narrow output mode (half pulse width)
                  failsafeMode:2, // failsafe output mode (eServoOutputFailsafeMode)
-                 unused:8;       // FUTURE: When someone complains "everyone" uses inverted polarity PWM or something :/
+                 modeHigh:1,     // Output mode bit 4, for modes from 16 on (0 in older configs)
+                 unused:7;       // FUTURE: When someone complains "everyone" uses inverted polarity PWM or something :/
     } val;
     uint32_t raw;
+
+    eServoOutputMode getMode() const { return (eServoOutputMode)(val.mode | (val.modeHigh << 4)); }
+    void setMode(uint8_t mode) { val.mode = mode & 0x0F; val.modeHigh = mode >> 4; }
 } rx_config_pwm_t;
 
 typedef struct __attribute__((packed)) {
     uint32_t    version;
     uint8_t     uid[UID_LEN];
     uint8_t     unused_padding;
-    uint8_t     serial1Protocol:4,  // secondary serial protocol
-                serial1Protocol_unused:4;
+    uint8_t     serial1Protocol:4,  // secondary serial protocol (Serial2)
+                serial2Protocol:4;  // tertiary serial protocol (Serial3), 0 (off) in older configs
     uint32_t    flash_discriminator;
     struct __attribute__((packed)) {
         uint16_t    scale;          // FUTURE: Override compiled vbat scale
@@ -296,6 +300,9 @@ public:
 #if defined(PLATFORM_ESP32)
     eSerial1Protocol GetSerial1Protocol() const { return (eSerial1Protocol)m_config.serial1Protocol; }
 #endif
+#if defined(HAS_SERIAL3)
+    eSerial1Protocol GetSerial2Protocol() const { return (eSerial1Protocol)m_config.serial2Protocol; }
+#endif
     uint8_t GetTeamraceChannel() const { return m_config.teamraceChannel; }
     uint8_t GetTeamracePosition() const { return m_config.teamracePosition; }
     eFailsafeMode GetFailsafeMode() const { return (eFailsafeMode)m_config.failsafeMode; }
@@ -320,6 +327,9 @@ public:
     void SetSerialProtocol(eSerialProtocol serialProtocol);
 #if defined(PLATFORM_ESP32)
     void SetSerial1Protocol(eSerial1Protocol serial1Protocol);
+#endif
+#if defined(HAS_SERIAL3)
+    void SetSerial2Protocol(eSerial1Protocol serial2Protocol);
 #endif
     void SetTeamraceChannel(uint8_t teamraceChannel);
     void SetTeamracePosition(uint8_t teamracePosition);
