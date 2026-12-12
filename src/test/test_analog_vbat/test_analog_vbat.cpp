@@ -22,6 +22,7 @@
 
 connectionState_e connectionState = connected;
 bool crsfBatterySensorDetected = false;
+bool srxl2BatterySensorDetected = false;
 CRSFRouter crsfRouter;
 
 // Fake hardware layout for the single vbat source
@@ -147,6 +148,7 @@ void setUp()
     setAdc(0);
     connectionState = connected;
     crsfBatterySensorDetected = false;
+    srxl2BatterySensorDetected = false;
     fakeConfig.protocol = PROTOCOL_CRSF;
 
     connector.frames.clear();
@@ -292,6 +294,35 @@ void test_battery_frame_skipped_when_external_sensor_present()
     TEST_ASSERT_EQUAL(1, framesOfType(CRSF_FRAMETYPE_CELLS).size());
 }
 
+void test_receiver_voltage_remains_available_with_other_battery_sources()
+{
+    const struct
+    {
+        bool external;
+        bool smart;
+        eSerialProtocol protocol;
+        unsigned batteryFrames;
+    } cases[] = {
+        {false, false, PROTOCOL_CRSF, 1},
+        {true, false, PROTOCOL_CRSF, 0},
+        {false, true, PROTOCOL_CRSF, 0},
+        {true, true, PROTOCOL_CRSF, 0},
+        {false, false, PROTOCOL_MAVLINK, 0},
+        {false, false, PROTOCOL_CRSF, 1},
+    };
+    setAdc(1000);
+    for (const auto &test : cases)
+    {
+        crsfBatterySensorDetected = test.external;
+        srxl2BatterySensorDetected = test.smart;
+        fakeConfig.protocol = test.protocol;
+        connector.frames.clear();
+        sample(VBAT_MIN_CRSFRATE / VBAT_SAMPLE_INTERVAL);
+        TEST_ASSERT_EQUAL(test.batteryFrames, framesOfType(CRSF_FRAMETYPE_BATTERY_SENSOR).size());
+        TEST_ASSERT_EQUAL(1, framesOfType(CRSF_FRAMETYPE_CELLS).size());
+    }
+}
+
 int main(int argc, char **argv)
 {
     crsfRouter.addConnector(&connector);
@@ -306,6 +337,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_reconnect_does_not_mix_old_samples);
     RUN_TEST(test_nothing_sent_while_link_down);
     RUN_TEST(test_battery_frame_skipped_when_external_sensor_present);
+    RUN_TEST(test_receiver_voltage_remains_available_with_other_battery_sources);
     UNITY_END();
 
     return 0;
