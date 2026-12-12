@@ -7,6 +7,12 @@ import {postWithFeedback} from "../utils/feedback.js"
 export const PWM_MODE_SERIAL = 10
 export const PWM_MODE_SERIAL2RX = 14
 export const PWM_MODE_SERIAL2TX = 15
+export const PWM_MODE_SERIAL3RX = 16
+export const PWM_MODE_SERIAL3TX = 17
+
+// The output mode is 4 bits at bit 16, with a fifth bit at bit 24 for modes from 16 on
+export const pwmModeFromConfig = (config) => ((config >> 16) & 15) | (((config >> 24) & 1) << 4)
+const pwmModeToConfig = (mode) => ((mode & 15) << 16) | (((mode >> 4) & 1) << 24)
 
 @customElement('connections-panel')
 class ConnectionsPanel extends LitElement {
@@ -154,6 +160,11 @@ class ConnectionsPanel extends LitElement {
         else if (!!(features & 32)) str.push(html`<span style="color: #696969; background-color: #36b5ff" class="badge">RX2</span>`)
         else if (!!(features & 64)) str.push(html`<span style="color: #696969; background-color: #36b5ff" class="badge">TX2</span>`)
 
+        // Serial3
+        if ((features & 384) === 384) str.push(html`<span style="color: #696969; background-color: #b09cff" class="badge">Serial3</span>`)
+        else if (!!(features & 128)) str.push(html`<span style="color: #696969; background-color: #b09cff" class="badge">RX3</span>`)
+        else if (!!(features & 256)) str.push(html`<span style="color: #696969; background-color: #b09cff" class="badge">TX3</span>`)
+
         return str
     }
 
@@ -166,7 +177,7 @@ class ConnectionsPanel extends LitElement {
             const failsafe = (item.config & 2047) + 476; // 11 bits
             const ch = (item.config >> 11) & 15; // 4 bits
             const inv = (item.config >> 15) & 1
-            const mode = (item.config >> 16) & 15; // 4 bits
+            const mode = pwmModeFromConfig(item.config) // 5 bits
             const stretch = (item.config >> 20) & 1
             const failsafeMode = (item.config >> 22) & 3; // 2 bits
             const features = item.features
@@ -190,6 +201,8 @@ class ConnectionsPanel extends LitElement {
             modes.push(undefined)  // true PWM (not yet supported)
             modes.push(features & 32 ? 'Serial2 RX' : undefined)
             modes.push(features & 64 ? 'Serial2 TX' : undefined)
+            modes.push(features & 128 ? 'Serial3 RX' : undefined)
+            modes.push(features & 256 ? 'Serial3 TX' : undefined)
             const selectedMode = modes[mode] ? mode : 0
 
             htmlFields.push(html`
@@ -299,7 +312,7 @@ class ConnectionsPanel extends LitElement {
         const outData = []
         while (inField = _(`pwm_${ch}_ch`)) {
             const inChannel = inField.value
-            const mode = _(`pwm_${ch}_mode`).value
+            const mode = Number.parseInt(_(`pwm_${ch}_mode`).value)
             const invert = _(`pwm_${ch}_inv`).checked ? 1 : 0
             const stretch = _(`pwm_${ch}_stretch`).checked ? 1 : 0
             const failsafeField = _(`pwm_${ch}_fs`)
@@ -310,7 +323,7 @@ class ConnectionsPanel extends LitElement {
             if (normalizeFields) failsafeField.value = failsafe
             let failsafeMode = failsafeModeField.value
 
-            const raw = (failsafeMode << 22) | (stretch << 20) | (mode << 16) | (invert << 15) | (inChannel << 11) | (failsafe - 476)
+            const raw = (failsafeMode << 22) | (stretch << 20) | pwmModeToConfig(mode) | (invert << 15) | (inChannel << 11) | (failsafe - 476)
             // console.log(`PWM ${ch} mode=${mode} input=${inChannel} fs=${failsafe} fsmode=${failsafeMode} inv=${invert} stretch=${stretch} raw=${raw}`)
             outData.push(raw)
             ++ch

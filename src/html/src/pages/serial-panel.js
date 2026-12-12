@@ -2,7 +2,9 @@ import {html, LitElement} from "lit"
 import {customElement, state} from "lit/decorators.js"
 import {_renderOptions} from "../utils/libs.js"
 import {elrsState, saveOptionsAndConfig} from "../utils/state.js"
-import {PWM_MODE_SERIAL, PWM_MODE_SERIAL2RX, PWM_MODE_SERIAL2TX} from "./connections-panel.js"
+import {
+    PWM_MODE_SERIAL, PWM_MODE_SERIAL2RX, PWM_MODE_SERIAL2TX, PWM_MODE_SERIAL3RX, PWM_MODE_SERIAL3TX, pwmModeFromConfig
+} from "./connections-panel.js"
 import {SERIAL_OPTIONS1, SERIAL_OPTIONS2} from "../utils/globals.js"
 
 @customElement('serial-panel')
@@ -12,6 +14,7 @@ class SerialPanel extends LitElement {
 
     @state() accessor serial1Protocol
     @state() accessor serial2Protocol
+    @state() accessor serial3Protocol
     @state() accessor baudRate
     @state() accessor sbusFailsafe
     @state() accessor isAirport
@@ -21,6 +24,7 @@ class SerialPanel extends LitElement {
         this.isAirport = elrsState.options['is-airport']
         this.serial1Protocol = this.isAirport ? this.PROTOCOL_AIRPORT : elrsState.config['serial-protocol']
         this.serial2Protocol = elrsState.config['serial1-protocol']
+        this.serial3Protocol = elrsState.config['serial2-protocol']
         this.baudRate = elrsState.options['rcvr-uart-baud']
         this.sbusFailsafe = elrsState.config['sbus-failsafe']
         this.djiArmed = elrsState.options['dji-permanently-armed']
@@ -32,7 +36,7 @@ class SerialPanel extends LitElement {
     render() {
         return html`
             <div class="mui-panel mui--text-title">Serial/UART Options</div>
-            ${this._hasSerial1() || this._hasSerial2() ? html`
+            ${this._hasSerial1() || this._hasSerial2() || this._hasSerial3() ? html`
             <div class="mui-panel">
                 <p>Set the protocol(s) used to communicate with the flight controller or other external devices.</p>
                 <form>
@@ -50,6 +54,14 @@ class SerialPanel extends LitElement {
                             ${_renderOptions(SERIAL_OPTIONS2, this.serial2Protocol)}
                         </select>
                         <label>Serial 2 Protocol</label>
+                    </div>
+                    ` : ''}
+                    ${this._hasSerial3() ? html`
+                    <div class="mui-select">
+                        <select name='serial2-protocol' @change=${this._updateSerial3}>
+                            ${_renderOptions(SERIAL_OPTIONS2, this.serial3Protocol)}
+                        </select>
+                        <label>Serial 3 Protocol</label>
                     </div>
                     ` : ''}
                     ${this._displayBaudRate() ? html`
@@ -100,7 +112,7 @@ class SerialPanel extends LitElement {
             <div class="mui-panel info-bg">
                 ${this._canConfigureSerialOnPwm() || elrsState.settings.has_serial_pins ? 
                     html`This is a PWM receiver and none of the pins have been configured as serial IO pins.<br>
-                    To enable serial IO, go to the <a href="#connections">connections</a> menu and configure one or more pins as Serial RX, Serial TX, Serial2 RX, or Serial2 TX.
+                    To enable serial IO, go to the <a href="#connections">connections</a> menu and configure one or more pins as Serial RX, Serial TX, Serial2 RX, Serial2 TX${elrsState.config['serial2-protocol'] !== undefined ? ', Serial3 RX, or Serial3 TX' : ''}.
                     ` : html`This receiver does not have any serial-capable PWM pins available.`
                 }
             </div>
@@ -110,7 +122,7 @@ class SerialPanel extends LitElement {
 
     _canConfigureSerialOnPwm() {
         if (!elrsState.config['pwm']) return false
-        return elrsState.config.pwm.some((pwm) => (pwm.features & (3 | 96)) !== 0)
+        return elrsState.config.pwm.some((pwm) => (pwm.features & (3 | 96 | 384)) !== 0)
     }
 
     _hasSerial1() {
@@ -118,7 +130,7 @@ class SerialPanel extends LitElement {
         if (!elrsState.config['pwm']) return true
         // If a PWM pin is defined as serial, then it should be enabled
         for(const pwm of elrsState.config.pwm) {
-            const mode = (pwm.config >> 16) & 0xF
+            const mode = pwmModeFromConfig(pwm.config)
             if (mode === PWM_MODE_SERIAL && (pwm.features & 3) !== 0)
                 return true
         }
@@ -131,16 +143,21 @@ class SerialPanel extends LitElement {
         return !!elrsState.settings.has_serial_pins
     }
 
+    _hasSecondarySerial(configKey, rxMode, txMode, featureMask) {
+        if (elrsState.config[configKey] === undefined) return false
+        if (!elrsState.config['pwm']) return true
+        return elrsState.config.pwm.some((pwm) => {
+            const mode = pwmModeFromConfig(pwm.config)
+            return (mode === rxMode || mode === txMode) && (pwm.features & featureMask) !== 0
+        })
+    }
+
     _hasSerial2() {
-        if (!elrsState.config['pwm']) {
-            return elrsState.config['serial1-protocol'] !== undefined
-        }
-        for(const pwm of elrsState.config.pwm) {
-            const mode = (pwm.config >> 16) & 15
-            if ((mode === PWM_MODE_SERIAL2RX || mode === PWM_MODE_SERIAL2TX) && (pwm.features & 96) !== 0)
-                return true
-        }
-        return false
+        return this._hasSecondarySerial('serial1-protocol', PWM_MODE_SERIAL2RX, PWM_MODE_SERIAL2TX, 96)
+    }
+
+    _hasSerial3() {
+        return this._hasSecondarySerial('serial2-protocol', PWM_MODE_SERIAL3RX, PWM_MODE_SERIAL3TX, 384)
     }
 
     _updateSerial1(e) {
@@ -156,25 +173,35 @@ class SerialPanel extends LitElement {
         this.serial2Protocol = Number(e.target.value)
     }
 
+    _updateSerial3(e) {
+        this.serial3Protocol = Number(e.target.value)
+    }
+
+    // Serial2 and Serial3 use the same protocol list (SERIAL_OPTIONS2)
+    _secondaryProtocolIs(...protocols) {
+        return protocols.includes(this.serial2Protocol) || protocols.includes(this.serial3Protocol)
+    }
+
     _setSbusFailsafe(e) {
         this.sbusFailsafe = Number(e.target.value)
     }
 
     _displayBaudRate() {
-        return this.isAirport || this.serial1Protocol === 0 || this.serial1Protocol === 1 || this.serial2Protocol === 1 || this.serial2Protocol === 2
+        return this.isAirport || this.serial1Protocol === 0 || this.serial1Protocol === 1 || this._secondaryProtocolIs(1, 2)
     }
 
     _sbusSelected() {
-        return this.serial1Protocol === 2 || this.serial1Protocol === 3 || this.serial2Protocol === 3 || this.serial2Protocol === 4
+        return this.serial1Protocol === 2 || this.serial1Protocol === 3 || this._secondaryProtocolIs(3, 4)
     }
 
     _displayPortSelected() {
-        return this.serial1Protocol === 8 || this.serial2Protocol === 10
+        return this.serial1Protocol === 8 || this._secondaryProtocolIs(10)
     }
 
     _configChanged() {
         return (!this.isAirport && this.serial1Protocol !== elrsState.config['serial-protocol']) ||
             this.serial2Protocol !== elrsState.config['serial1-protocol'] ||
+            this.serial3Protocol !== elrsState.config['serial2-protocol'] ||
             this.sbusFailsafe !== elrsState.config['sbus-failsafe']
     }
     _optionsChanged() {
@@ -198,6 +225,7 @@ class SerialPanel extends LitElement {
                 config: {
                     'serial-protocol': this.isAirport ? 0 : this.serial1Protocol,
                     'serial1-protocol': this.serial2Protocol,
+                    ...(this.serial3Protocol !== undefined && {'serial2-protocol': this.serial3Protocol}),
                     'sbus-failsafe': this.sbusFailsafe
                 }
             },

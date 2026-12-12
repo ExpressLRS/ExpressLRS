@@ -4,7 +4,8 @@
 
 class SerialSBUS final : public SerialIO {
 public:
-    explicit SerialSBUS(Stream &out, Stream &in) : SerialIO(&out, &in), streamOut(&out) {}
+    // djiRsPro: send the channels scaled and mapped for the DJI RS Pro gimbal
+    explicit SerialSBUS(Stream &out, Stream &in, bool djiRsPro = false) : SerialIO(&out, &in), djiRsPro(djiRsPro) {}
     ~SerialSBUS() override = default;
 
     uint32_t sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData) override;
@@ -12,5 +13,5 @@ public:
 private:
     void processBytes(uint8_t *bytes, uint16_t size) override {};
 
-    Stream *streamOut;
+    const bool djiRsPro;
 };

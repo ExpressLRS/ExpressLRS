@@ -11,6 +11,9 @@
 #include "logging.h"
 
 #define RX_HAS_SERIAL1 (GPIO_PIN_SERIAL1_TX != UNDEF_PIN || OPT_HAS_SERVO_OUTPUT)
+#if defined(HAS_SERIAL3)
+#define RX_HAS_SERIAL2 (GPIO_PIN_SERIAL2_TX != UNDEF_PIN || OPT_HAS_SERVO_OUTPUT)
+#endif
 
 extern bool BindingModeRequest;
 
@@ -26,7 +29,12 @@ char strPowerLevels[] = "10;25;50;100;250;500;1000;2000;MatchTX ";
 char strPowerLevels[] = "10;25;50;100;250;500;1000;2000;MatchTX ";
 #endif
 static char modelString[] = "000";
-static char pwmModes[] = "50Hz;60Hz;100Hz;160Hz;333Hz;400Hz;10kHzDuty;On/Off;DShot;DShot 3D;Serial RX;Serial TX;I2C SCL;I2C SDA;Serial2 RX;Serial2 TX";
+// Sized for every option: luaparamMappingChannelOut() rebuilds it with the options of the selected output
+static char pwmModes[] = "50Hz;60Hz;100Hz;160Hz;333Hz;400Hz;10kHzDuty;On/Off;DShot;DShot 3D;Serial RX;Serial TX;I2C SCL;I2C SDA;Serial2 RX;Serial2 TX"
+#if defined(HAS_SERIAL3)
+    ";Serial3 RX;Serial3 TX"
+#endif
+    ;
 
 static selectionParameter luaSerialProtocol = {
     {"Protocol", CRSF_TEXT_SELECTION},
@@ -36,10 +44,22 @@ static selectionParameter luaSerialProtocol = {
 };
 
 #if defined(PLATFORM_ESP32)
+// eSerial1Protocol, the protocols of Serial2 and Serial3
+#define SERIAL1_PROTOCOL_OPTIONS "Off;CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;Tramp;SmartAudio;DisplayPort;GPS;Scorpion"
+
 static selectionParameter luaSerial1Protocol = {
     {"Protocol2", CRSF_TEXT_SELECTION},
     0, // value
-  "Off;CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;Tramp;SmartAudio;DisplayPort;GPS;Scorpion",
+    SERIAL1_PROTOCOL_OPTIONS,
+    STR_EMPTYSPACE
+};
+#endif
+
+#if defined(HAS_SERIAL3)
+static selectionParameter luaSerial2Protocol = {
+    {"Protocol3", CRSF_TEXT_SELECTION},
+    0, // value
+    SERIAL1_PROTOCOL_OPTIONS,
     STR_EMPTYSPACE
 };
 #endif
@@ -234,13 +254,64 @@ void RXEndpoint::loadMappingChannelFields()
 {
     const rx_config_pwm_t *pwmCh = config.GetPwmChannel(luaMappingChannelOut.properties.u.value - 1);
     setUint8Value(&luaMappingChannelIn, pwmCh->val.inputChannel + 1);
-    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmMode(pwmCh->val.mode));
+    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmMode(pwmCh->getMode()));
     setTextSelectionValue(&luaMappingInverted, pwmCh->val.inverted);
     setTextSelectionValue(&luaMappingStretch, pwmCh->val.stretched);
     setTextSelectionValue(&luaMappingFailsafeMode, pwmCh->val.failsafeMode);
     setUint16Value(&luaMappingFailsafePos, pwmCh->val.failsafe + US_CHANNEL_VALUE_MIN);
     LUA_FIELD_VISIBLE(luaMappingFailsafePos, pwmCh->val.failsafeMode == PWMFAILSAFE_SET_POSITION)
 }
+
+#if defined(PLATFORM_ESP32)
+/**
+ * @brief Append the RX and TX options of a secondary serial port (Serial2, Serial3) for output ch to pwmModes,
+ * an empty option each where it is not offered. A target that defines the port's pins only offers them
+ * on those pins, otherwise any output can be RX or TX, but only one output each.
+ */
+static void appendSecondarySerialOptions(uint8_t ch, const char *name, int8_t targetRxPin, int8_t targetTxPin,
+                                         eServoOutputMode rxMode, eServoOutputMode txMode)
+{
+    bool offerRx = false;
+    bool offerTx = false;
+    if (OPT_PWM_OUT_ONLY)
+    {
+        // no serial options
+    }
+    else if (targetRxPin != UNDEF_PIN || targetTxPin != UNDEF_PIN)
+    {
+        offerRx = GPIO_PIN_PWM_OUTPUTS[ch] == targetRxPin;
+        offerTx = GPIO_PIN_PWM_OUTPUTS[ch] == targetTxPin;
+    }
+    else
+    {
+        offerRx = true;
+        offerTx = true;
+        for (uint8_t other = 0; other < GPIO_PIN_PWM_OUTPUTS_COUNT; other++)
+        {
+            if (other == ch)
+                continue;
+            const eServoOutputMode mode = config.GetPwmChannel(other)->getMode();
+            if (mode == rxMode)
+                offerRx = false;
+            if (mode == txMode)
+                offerTx = false;
+        }
+    }
+
+    strcat(pwmModes, ";");
+    if (offerRx)
+    {
+        strcat(pwmModes, name);
+        strcat(pwmModes, " RX");
+    }
+    strcat(pwmModes, ";");
+    if (offerTx)
+    {
+        strcat(pwmModes, name);
+        strcat(pwmModes, " TX");
+    }
+}
+#endif
 
 void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
 {
@@ -249,10 +320,6 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
 
     bool sclAssigned = false;
     bool sdaAssigned = false;
-#if defined(PLATFORM_ESP32)
-    bool serial1rxAssigned = false;
-    bool serial1txAssigned = false;
-#endif
 
     const char *no1Option    = ";";
     const char *no2Options   = ";;";
@@ -262,9 +329,6 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     const char *i2c_SDA      = ";;I2C SDA";
     const char *i2c_BOTH     = ";I2C SCL;I2C SDA";
 #if defined(PLATFORM_ESP32)
-    const char *serial1_RX   = ";Serial2 RX;";
-    const char *serial1_TX   = ";;Serial2 TX";
-    const char *serial1_BOTH = ";Serial2 RX;Serial2 TX";
     const char *dshot        = ";DShot;DShot 3D";
 #endif
 
@@ -277,21 +341,13 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
       if (ch == (arg -1))
         continue;
 
-      eServoOutputMode mode = (eServoOutputMode)config.GetPwmChannel(ch)->val.mode;
+      eServoOutputMode mode = config.GetPwmChannel(ch)->getMode();
 
       if (mode == somSCL)
         sclAssigned = true;
 
       if (mode == somSDA)
         sdaAssigned = true;
-
-#if defined(PLATFORM_ESP32)
-      if (mode == somSerial1RX)
-        serial1rxAssigned = true;
-
-      if (mode == somSerial1TX)
-        serial1txAssigned = true;
-#endif
     }
 
     setUint8Value(&luaMappingChannelOut, arg);
@@ -378,49 +434,10 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     strcat(pwmModes, no1Option);
 
 #if defined(PLATFORM_ESP32)
-    // secondary Serial pins (2 options)
-    // ;[SERIAL2 RX] ;[SERIAL2_TX]
-    if (!OPT_PWM_OUT_ONLY && (GPIO_PIN_SERIAL1_RX != UNDEF_PIN || GPIO_PIN_SERIAL1_TX != UNDEF_PIN))
-    {
-        // If the target defines Serial2 RX/TX then those pins MUST be used
-        if (GPIO_PIN_PWM_OUTPUTS[arg-1] == GPIO_PIN_SERIAL1_RX)
-        {
-            pModeString = serial1_RX;
-        }
-        else if (GPIO_PIN_PWM_OUTPUTS[arg-1] == GPIO_PIN_SERIAL1_TX)
-        {
-            pModeString = serial1_TX;
-        }
-        else
-        {
-            pModeString = no2Options;
-        }
-    }
-    else if (!OPT_PWM_OUT_ONLY)
-    {   // otherwise allow any pin to be either RX or TX but only once
-        if (serial1txAssigned && !serial1rxAssigned)
-        {
-            pModeString = serial1_RX;
-        }
-        else if (serial1rxAssigned && !serial1txAssigned)
-        {
-            pModeString = serial1_TX;
-        }
-
-        else if (!serial1rxAssigned && !serial1txAssigned)
-        {
-            pModeString = serial1_BOTH;
-        }
-        else
-        {
-            pModeString = no2Options;
-        }
-    }
-    else
-    {
-        pModeString = no2Options;
-    }
-    strcat(pwmModes, pModeString);
+    appendSecondarySerialOptions(arg - 1, "Serial2", GPIO_PIN_SERIAL1_RX, GPIO_PIN_SERIAL1_TX, somSerial1RX, somSerial1TX);
+#if defined(HAS_SERIAL3)
+    appendSecondarySerialOptions(arg - 1, "Serial3", GPIO_PIN_SERIAL2_RX, GPIO_PIN_SERIAL2_TX, somSerial2RX, somSerial2TX);
+#endif
 #endif
 
     // trim off trailing semicolons (assumes pwmModes has at least 1 non-semicolon)
@@ -456,12 +473,12 @@ static void configureSerialPin(uint8_t sibling, uint8_t newMode)
       // If the new mode is serial, the sibling is also forced to serial
       if (newMode == somSerial)
       {
-        siblingPinConfig.val.mode = somSerial;
+        siblingPinConfig.setMode(somSerial);
       }
       // If the new mode is not serial, and the sibling is serial, set the sibling to PWM (50Hz)
-      else if (siblingPinConfig.val.mode == somSerial)
+      else if (siblingPinConfig.getMode() == somSerial)
       {
-        siblingPinConfig.val.mode = som50Hz;
+        siblingPinConfig.setMode(som50Hz);
       }
 
       config.SetPwmChannelRaw(ch, siblingPinConfig.raw);
@@ -476,16 +493,16 @@ static void luaparamMappingOutputMode(propertiesCommon *item, uint8_t arg)
   const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
   rx_config_pwm_t newPwmCh;
   newPwmCh.raw = config.GetPwmChannel(ch)->raw;
-  newPwmCh.val.mode = sanitizePwmMode(arg);
+  newPwmCh.setMode(sanitizePwmMode(arg));
 
   // Check if pin == 1/3 and do other pin adjustment accordingly
   if (GPIO_PIN_PWM_OUTPUTS[ch] == 1)
   {
-    configureSerialPin(3, newPwmCh.val.mode);
+    configureSerialPin(3, newPwmCh.getMode());
   }
   else if (GPIO_PIN_PWM_OUTPUTS[ch] == 3)
   {
-    configureSerialPin(1, newPwmCh.val.mode);
+    configureSerialPin(1, newPwmCh.getMode());
   }
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
 }
@@ -591,6 +608,14 @@ void RXEndpoint::registerParameters()
     });
   }
 #endif
+#if defined(HAS_SERIAL3)
+  if (RX_HAS_SERIAL2)
+  {
+    registerParameter(&luaSerial2Protocol, [](propertiesCommon* item, uint8_t arg){
+      config.SetSerial2Protocol((eSerial1Protocol)arg);
+    });
+  }
+#endif
 
   registerParameter(&luaSBUSFailsafeMode, [](propertiesCommon* item, uint8_t arg){
     config.SetFailsafeMode((eFailsafeMode)arg);
@@ -682,6 +707,12 @@ void RXEndpoint::updateParameters()
   if (RX_HAS_SERIAL1)
   {
     setTextSelectionValue(&luaSerial1Protocol, config.GetSerial1Protocol());
+  }
+#endif
+#if defined(HAS_SERIAL3)
+  if (RX_HAS_SERIAL2)
+  {
+    setTextSelectionValue(&luaSerial2Protocol, config.GetSerial2Protocol());
   }
 #endif
 
