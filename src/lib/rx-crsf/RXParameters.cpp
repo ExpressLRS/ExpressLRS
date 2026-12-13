@@ -282,8 +282,9 @@ static void appendSecondarySerialOptions(uint8_t ch, const char *name, int8_t ta
         offerRx = GPIO_PIN_PWM_OUTPUTS[ch] == targetRxPin;
         offerTx = GPIO_PIN_PWM_OUTPUTS[ch] == targetTxPin;
     }
-    else
+    else if (!isPrimarySerialPin(GPIO_PIN_PWM_OUTPUTS[ch]))
     {
+        // otherwise allow any pin the primary Serial doesn't always use to be either RX or TX but only once
         offerRx = true;
         offerTx = true;
         for (uint8_t other = 0; other < GPIO_PIN_PWM_OUTPUTS_COUNT; other++)
