@@ -1,5 +1,4 @@
 #pragma once
-#include "gyro.h"
 #include "mode_rate.h"
 
 class AngEnvelopeController : public RateController

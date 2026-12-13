@@ -38,7 +38,6 @@ static void SC7U22_configure(IMU_Driver *driver)
     driver->gyroScaleDeg = 2000.0f / 32768.0f;
     driver->gyroScaleRad = radians(driver->gyroScaleDeg);
 
-
     driver->writeRegister(REG_SEG_SEL, 0x00, 10);  // Segment Selection, normal Registers
     driver->writeRegister(REG_COM_CONF, COM_CONF_BDU | COM_CONF_ADDR_AUTO, 10); // Mem-Reset, Block-Data-Update, Auto-Increment-addr
 
@@ -125,7 +124,7 @@ bool IMU_SC7U22_SPI::initialize()
 // Initialize CS
     cs_pin = GPIO_PIN_GYRO_NSS;
     int_pin = GPIO_PIN_GYRO_INT;
-    DBGLN("LSM6DXX(SPI) NSS Pin=%d, INT Pin=%d", cs_pin, int_pin);
+    DBGLN("SC7U22(SPI) NSS Pin=%d, INT Pin=%d", cs_pin, int_pin);
 
     pinMode(cs_pin, OUTPUT);
     digitalWrite(cs_pin, HIGH);
@@ -226,6 +225,7 @@ bool IMU_SC7U22_I2C::detect()
 
 bool IMU_SC7U22_I2C::configure()
 {
+    delay(10); // Seems like on exteral I2C needs a delay to reset properly
     SC7U22_configure(this);
     return true;
 }
@@ -246,6 +246,7 @@ bool IMU_SC7U22_I2C::initialize()
 
     configure();
     
+ #if 0   
     int16_t ax,ay,az,gx,gy,gz;
     int16_t ax1,ay1,az1;
 
@@ -258,7 +259,7 @@ bool IMU_SC7U22_I2C::initialize()
         DBGLN("SC7U22 failed to configure, trying again");
         configure();
     }
-
+#endif 
 
     DBGLN("SC7U22 initialized");
     return true;

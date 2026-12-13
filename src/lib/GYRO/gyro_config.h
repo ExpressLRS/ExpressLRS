@@ -4,7 +4,7 @@
 #include "gyro_types.h"
 #include <nvs.h>
 
-#define GYRO_CONFIG_VERSION 9U
+#define GYRO_CONFIG_VERSION 10U
 
 ///////////////////////////////////////////////////
 
@@ -59,11 +59,15 @@ public:
 private:
     void debugGyroConfiguration();
     void Upgrade8To9();
+    void Upgrade9To10();
     
 
     nvs_handle handle;
     rx_config_gyro_t m_config{};
     uint32_t m_modified = 0;
 };
+
+extern int8_t gyro_trim_encode(int8_t n);
+extern int8_t gyro_trim_decode(int8_t n);
 
 #endif

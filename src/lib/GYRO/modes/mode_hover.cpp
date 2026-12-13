@@ -42,8 +42,8 @@ void HoverController::calculate_pid(float input_rpy[], float gyro_rpy[], float a
     //  Normalize Error to +/- 1.0;
     error = error / (float)M_PI;
 
-    errorPitch = error * hoverStrengthPitch;
-    errorYaw = -error * hoverStrengthYaw;
+    errorPitch = error * hoverStrengthPitch * 2;
+    errorYaw = error * hoverStrengthYaw * 2;
 
     corr[GYRO_AXIS_PITCH] += (errorPitch * cos(rollRad));
     corr[GYRO_AXIS_YAW] += (errorYaw * sin(rollRad));

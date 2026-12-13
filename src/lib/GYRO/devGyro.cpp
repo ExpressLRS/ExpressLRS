@@ -113,7 +113,6 @@ static int start()
     return DURATION_IMMEDIATELY; // Call timeout() immediately;
 }
 
-extern const char *STR_gyroMode[];
 static void send_telemetry()
 {
     // Attitude
@@ -154,7 +153,7 @@ static void send_telemetry()
     CRSF_MK_FRAME_T(crsf_flight_mode_t)
     crsfFlightMode = {0};
 
-    strcpy(crsfFlightMode.p.flight_mode, STR_gyroMode[gyro.gyro_mode]);
+    strcpy(crsfFlightMode.p.flight_mode, gyro.getModeName());
 
     crsfRouter.SetHeaderAndCrc((crsf_header_t *)&crsfFlightMode, CRSF_FRAMETYPE_FLIGHT_MODE, CRSF_FRAME_SIZE(sizeof(crsf_flight_mode_t)));
     crsfRouter.deliverMessageTo(CRSF_ADDRESS_CRSF_TRANSMITTER, &crsfFlightMode.h);

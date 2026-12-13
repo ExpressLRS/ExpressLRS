@@ -61,7 +61,7 @@ bool gyroIsVisible(gyro_mode_t fm, gyro_ui_vibility_t category)
     switch (category)
     {
     case GYRO_UI_TRIMS:
-        ret = (fm == GYRO_MODE_LEVEL || fm == GYRO_MODE_LAUNCH);
+        ret = (fm == GYRO_MODE_RATE || fm == GYRO_MODE_LAUNCH);
         break;
     case GYRO_UI_GAINS:
         ret = true;
@@ -70,20 +70,17 @@ bool gyroIsVisible(gyro_mode_t fm, gyro_ui_vibility_t category)
         ret = (fm != GYRO_MODE_RATE);
         break;
     case GYRO_UI_STICK_PRIORITY:
+        ret = (fm == GYRO_MODE_RATE || fm == GYRO_MODE_LEVEL_HORIZON);
+        break;
+    case GYRO_UI_GAIN_FACTOR:
         ret = (fm == GYRO_MODE_RATE);
         break;
     case GYRO_UI_MAX_ANGLE:
-        ret = (fm == GYRO_MODE_ENVELOPE || fm == GYRO_MODE_LEVEL);
+        ret = (fm == GYRO_MODE_ENVELOPE || fm == GYRO_MODE_LEVEL_ANGLE);
         break;
     }
 
     return ret;
-}
-
-
-void gyroUpgrade(uint8_t version)
-{
-    
 }
 
 /* encode/decode negative numbers in 6 bits*/

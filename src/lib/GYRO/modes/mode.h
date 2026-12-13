@@ -1,5 +1,8 @@
 #pragma once
-#include "gyro_types.h"
+#include "gyro_config.h"
+#include "pid.h"
+
+extern GyroConfig *gyroConfig;
 
 class Mode_Base
 {
@@ -16,7 +19,7 @@ public:
 protected:
     gyro_mode_t mode = GYRO_MODE_OFF;
     rx_config_gyro_fmode_t fm_settings {};
-    gyro_stick_priority_t stick_priority = STICK_PRIORITY_50;
+    gyro_stick_priority_t stick_priority = STICK_PRIORITY_100;
 
     float input_rpy[3] {};
     float stick_pri[3] {};
@@ -24,4 +27,11 @@ protected:
     float corr[3] {};
 
     uint8_t stickPriNum = 100;
+
+    static bool isInverted(float angle_rpy[]);
+    static bool isHighPitch(float angle_rpy[]);
+    static void configure_pid_gains(PID *pid, const rx_config_gyro_PID_t *pid_params, int8_t gain,float max, float min);
+    static void calculate_stick_pri(uint8_t stickPriNum, float input_rpt[], float stick_pri[]);
+    static float gainFactorToFloat(gyro_gain_factor_t gainFactorEnum);
+    static uint8_t stickPriToInt(gyro_stick_priority_t stickPriEnum);
 };

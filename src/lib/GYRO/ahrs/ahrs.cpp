@@ -937,7 +937,7 @@ void AHRS::printGyroStats(long nowMicros)
     VectorFloat o = gyroBias.getOffsets();
     
     // Uncomment lines needed for debugging
-    DBGLN("**********************");
+    DBGLN("**********");
     DBGLN("Refresh: %d HZ, Period=%d uS, Theory period = %d uS", update_rate, nowMicros - lastGyroUpdate_us, driver->period_us);
     DBGLN("Execution duration: Last %d uS, Max %d uS", processingTimeUs, maxProcessingTimeUs);
     DBGLN("interrupt non_ready_errors=%d  read_errors=%d ", driver->non_ready_errors, read_errors);

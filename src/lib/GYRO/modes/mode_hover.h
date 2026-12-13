@@ -1,7 +1,5 @@
 #pragma once
 #if defined(PLATFORM_ESP32)
-
-#include "gyro.h"
 #include "mode_rate.h"
 
 class HoverController : public RateController

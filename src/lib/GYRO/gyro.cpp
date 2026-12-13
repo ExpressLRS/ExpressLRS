@@ -9,9 +9,10 @@
 
 #include "ahrs/ahrs.h"
 #include "crsf_protocol.h"
-#include "devGyro.h"
+//#include "devGyro.h"
 #include "logging.h"
-#include "modes/mode_auto_level.h"
+#include "modes/mode_level_angle.h"
+#include "modes/mode_level_horizon.h"
 #include "modes/mode_envelope.h"
 #include "modes/mode_hover.h"
 #include "modes/mode_rate.h"
@@ -31,7 +32,7 @@ static uint8_t stick_subtrim_cycles = 0;
 static rx_config_pwm_limits_t temp_limits[PWM_MAX_CHANNELS] = {};
 
 // Must match gyro.h gyro_mode_t
-const char *STR_gyroMode[] = {"Off", "Rate", "Envelope", "Auto-Level", "Launch", "Hover"};
+static const char *STR_gyroMode[] = {"Off", "Rate", "Envelope", "Angle", "Launch", "Hover", "Level"};
 
 static Mode_Base *mode_controllers[GYRO_MODE_LAST_ACTIVE + 1] = {};
 static bool first_start = true;
@@ -119,10 +120,12 @@ void Gyro::init(AHRS *_ahrs)
 
     mode_controllers[GYRO_MODE_OFF] = nullptr;
     mode_controllers[GYRO_MODE_RATE] = new RateController();
-    mode_controllers[GYRO_MODE_LEVEL] = new LevelController();
-    mode_controllers[GYRO_MODE_LAUNCH] = mode_controllers[GYRO_MODE_LEVEL];
+    mode_controllers[GYRO_MODE_LEVEL_ANGLE] = new LevelAngleController();
+    mode_controllers[GYRO_MODE_LAUNCH] = mode_controllers[GYRO_MODE_LEVEL_ANGLE];
     mode_controllers[GYRO_MODE_ENVELOPE] = new AngEnvelopeController();
     mode_controllers[GYRO_MODE_HOVER] = new HoverController();
+    mode_controllers[GYRO_MODE_LEVEL_HORIZON] = new LevelHorizonController();
+    
 }
 
 void Gyro::start()
@@ -195,6 +198,10 @@ gyro_status_t Gyro::getStatus()
 gyro_mode_t Gyro::getMode()
 {
     return gyro_mode;
+}
+
+const char * Gyro::getModeName() {
+    return STR_gyroMode[gyro_mode];
 }
 
 uint8_t Gyro::getStatusBits()
@@ -272,10 +279,10 @@ void Gyro::reload()
 
 void Gyro::switch_mode(gyro_mode_t mode)
 {
-    DBGLN("Gyro: Switching mode=[%s]", STR_gyroMode[mode]);
-
     gyro_mode = mode;
     mode_controller = mode_controllers[mode];
+
+    DBGLN("Gyro: Switching mode=[%s]", getModeName());
 
     if (mode_controller != nullptr)
     {

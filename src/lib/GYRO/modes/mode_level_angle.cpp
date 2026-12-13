@@ -1,5 +1,5 @@
 #if defined(PLATFORM_ESP32)
-#include "mode_auto_level.h"
+#include "mode_level_angle.h"
 #include "devGyro.h"
 #include "gyro.h"
 #include "gyro_types.h"
@@ -12,7 +12,7 @@
  * stick input.
  */
 
-void LevelController::initialize(gyro_mode_t mode)
+void LevelAngleController::initialize(gyro_mode_t mode)
 {
     RateController::initialize(mode);
 
@@ -30,16 +30,16 @@ void LevelController::initialize(gyro_mode_t mode)
     ignore_input[0] = ignore_input[1] = ignore_input[2] = false;
 }
 
-void LevelController::calculate_pid(float input_rpy[], float gyro_rpy[], float ang_rpy[])
+void LevelAngleController::calculate_pid(float input_rpy[], float gyro_rpy[], float ang_rpy[])
 {
     RateController::calculate_pid(input_rpy, gyro_rpy, ang_rpy);
 
     // In Level mode, the Gyro has full control of [Pitch, Roll], not the command
     ignore_input[GYRO_AXIS_ROLL] = ignore_input[GYRO_AXIS_PITCH] = true;
 
-    // Get Pitch/Roll angles adjusted to the Level trims  (global + current settings)
-    float pitch_angle = -ang_rpy[GYRO_AXIS_PITCH] + degToRad(gyro_trim_decode(fm_settings.val.trimPitch));
-    const float roll_angle = ang_rpy[GYRO_AXIS_ROLL] + degToRad(gyro_trim_decode(fm_settings.val.trimRoll));
+    // Get Pitch/Roll angles 
+    float pitch_angle = -ang_rpy[GYRO_AXIS_PITCH];
+    const float roll_angle = ang_rpy[GYRO_AXIS_ROLL];
 
     if (isInverted(ang_rpy))
     {
@@ -49,8 +49,12 @@ void LevelController::calculate_pid(float input_rpy[], float gyro_rpy[], float a
 
     // Angle Demand
     // The stick tell the percentage of the max angle where we want the plane to be
-    const float setpoint_pitch = input_rpy[GYRO_AXIS_PITCH] * degToRad(fm_angle_settings.val.maxAnglePitch);
-    const float setpoint_roll = input_rpy[GYRO_AXIS_ROLL] * degToRad(fm_angle_settings.val.maxAngleRoll);
+    float setpoint_pitch = input_rpy[GYRO_AXIS_PITCH] * degToRad(fm_angle_settings.val.maxAnglePitch);
+    float setpoint_roll = input_rpy[GYRO_AXIS_ROLL] * degToRad(fm_angle_settings.val.maxAngleRoll);
+
+    // Apply Level Trims
+    setpoint_pitch -= degToRad(gyro_trim_decode(fm_settings.val.trimPitch));
+    setpoint_roll  -= degToRad(gyro_trim_decode(fm_settings.val.trimRoll));
 
     pid_angle_pitch.calculate(setpoint_pitch, pitch_angle);
     pid_angle_roll.calculate(setpoint_roll, roll_angle);
@@ -73,7 +77,7 @@ void LevelController::calculate_pid(float input_rpy[], float gyro_rpy[], float a
 }
 
 #if defined(DEBUG_LOG)
-void LevelController::printState()
+void LevelAngleController::printState()
 {
     RateController::printState();
     DBGLN("IsInverted = %d,  IsHighPitch=%d", isInverted(gyro.ahrs->angle_rpy), isHighPitch(gyro.ahrs->angle_rpy));

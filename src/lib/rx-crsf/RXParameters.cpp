@@ -49,13 +49,13 @@ extern const char* mpuOrientationNames[];
 // Must match mixer.h: gyro_output_channel_function_t
 static char gyroOutputChannelModes[] = "None;Aileron;Elevator;Rudder;Elevon;Elevon_Inv;VTail;VTail_Inv;Mode;Gain";
 // Must match gyro.h gyro_mode_t
-static const char switch_gyroModes[] = "Off;Rate;Envelope;Auto-Level;Launch;Hover";
+static const char switch_gyroModes[] = "Off;Rate;Envelope;Angle;Launch;Hover;Level";
 static const char switch_gyroPositionCounts[] = "2;3;4;5;6";
 static constexpr uint8_t gyroPositionCounts[] = {2, 3, 4, 5, 6};
-static const char fmodes[] = "Rate;Envelope;Auto-Level;Launch;Hover";
+static const char fmodes[] = "Rate;Envelope;Angle;Launch;Hover;Level";
 
 // Must match gyro_pidgroup_t
-static const char gyroPidGroup[] = "Rate;Level;AHRS";
+static const char gyroPidGroup[] = "Rate PID;Level PID;AHRS PI";
 // Must match gyro_axis_t
 static const char gyroAxis[] = "Roll;Pitch;Yaw";
 
@@ -206,44 +206,25 @@ static stringParameter luaGyroIMUStatus = {
 };
 
 static stringParameter luaGyro_WarningLine1 = {
-    {"! ! ! Auto-Level as Panic", CRSF_INFO},
-    STR_EMPTYSPACE
-};
-
-static stringParameter luaGyro_WarningLine2 = {
-    {"     is experimental. Use", CRSF_INFO},
-    STR_EMPTYSPACE
-};
-
-static stringParameter luaGyro_WarningLine3 = {
-    {"     with caution.", CRSF_INFO},
+    {"!!! Angle/Level/Lauch as Panic are Experimental", CRSF_INFO},
     STR_EMPTYSPACE
 };
 
 static stringParameter luaGyro_QuickSetupWarningLine1 = {
-    {"! ! ! This utility resets", CRSF_INFO},
+    {"! ! ! This utility resets channel functions", CRSF_INFO},
     STR_EMPTYSPACE
 };
 
 static stringParameter luaGyro_QuickSetupWarningLine2 = {
-    {"     channel functions,", CRSF_INFO},
+    {"     gyro modes tuning, custom PIDs,", CRSF_INFO},
     STR_EMPTYSPACE
 };
 
 static stringParameter luaGyro_QuickSetupWarningLine3 = {
-    {"     gyro modes tuning,", CRSF_INFO},
+    {"     and clears all calib data.", CRSF_INFO},
     STR_EMPTYSPACE
 };
 
-static stringParameter luaGyro_QuickSetupWarningLine4 = {
-    {"     custom PIDs, and", CRSF_INFO},
-    STR_EMPTYSPACE
-};
-
-static stringParameter luaGyro_QuickSetupWarningLine5 = {
-    {"     clears all calib data.", CRSF_INFO},
-    STR_EMPTYSPACE
-};
 
 static selectionParameter luaGyroFMode_GainFactor = {
     {"Gain Mult", CRSF_TEXT_SELECTION},
@@ -378,7 +359,7 @@ static selectionParameter luaGyroOutputCh_Mode = {
 };
 
 static selectionParameter luaGyroOutputCh_Master = {
-    {"Primary", CRSF_TEXT_SELECTION},
+    {"Primary/Master", CRSF_TEXT_SELECTION},
     0, // value
     gyroOffOn,
     STR_EMPTYSPACE
@@ -824,7 +805,7 @@ void RXEndpoint::luaparamGyroOrientationCal(propertiesCommon *item, uint8_t arg)
 
 //--------------------- RX Stick Limit/subtrim Calibration -----------------
 static struct commandParameter luaGyroStickCal = {
-    {"Channel Calibration", CRSF_COMMAND},
+    {"Channel/Stick Calibration", CRSF_COMMAND},
     lcsIdle, // step
     STR_EMPTYSPACE
 };
@@ -954,14 +935,14 @@ static int8Parameter luaGyroFMode_AngLimitRoll = {
         {
             (uint8_t)30, // value, not zero-based
             30,          // min
-            90,          // max
+            120,          // max
         }
     },
     " deg"
 };
 
 static stringParameter luaGyroFMode_TrimSubHeader = {
-    {"--- Trims ---", CRSF_INFO},
+    {"- Level Trims -", CRSF_INFO},
     STR_EMPTYSPACE
 };
 
@@ -1125,7 +1106,7 @@ static void luaparamGyroFMode_GainYaw(propertiesCommon *item, uint8_t arg) {
 static void setGyroFModeVisibility(gyro_mode_t fm) {
         LUA_FIELD_VISIBLE(luaGyroFMode_UseRate, gyroIsVisible(fm, GYRO_UI_USE_RATE)); // All Except Rate
         LUA_FIELD_VISIBLE(luaGyroFMode_StickPri, gyroIsVisible(fm, GYRO_UI_STICK_PRIORITY));
-        LUA_FIELD_VISIBLE(luaGyroFMode_GainFactor, gyroIsVisible(fm, GYRO_UI_STICK_PRIORITY));
+        LUA_FIELD_VISIBLE(luaGyroFMode_GainFactor, gyroIsVisible(fm, GYRO_UI_GAIN_FACTOR));
 
         bool limitsVisible = gyroIsVisible(fm, GYRO_UI_MAX_ANGLE);
         LUA_FIELD_VISIBLE(luaGyroFMode_AngLimitSubHeader, limitsVisible);
@@ -1705,16 +1686,17 @@ void RXEndpoint::registerParameters()
             
             registerParameter(&luaGyroMainRefresh,
                 [this](propertiesCommon *item, uint8_t arg) {
-                    // Main Refresh Page
-                    updateParameters();
-                    sendCommandResponse((commandParameter *)item, lcsIdle, "Refresh");
+                    if (arg == lcsClick) {
+                        updateParameters();
+                        sendCommandResponse((commandParameter *)item, lcsExecuting, "Refresh");
+                    } else {
+                        sendCommandResponse((commandParameter *)item, lcsIdle, STR_EMPTYSPACE);
+                    }
                 },
                 luaGyroMainFolder.common.id
             );
 
             registerParameter(&luaGyro_WarningLine1, nullptr, luaGyroMainFolder.common.id);
-            registerParameter(&luaGyro_WarningLine2, nullptr, luaGyroMainFolder.common.id);
-            registerParameter(&luaGyro_WarningLine3, nullptr, luaGyroMainFolder.common.id);
 
             registerParameter(&luaGyroCalibrationFolder, nullptr, luaGyroMainFolder.common.id);
             registerParameter(&luaGyroModelFolder, nullptr, luaGyroMainFolder.common.id);
@@ -1826,8 +1808,6 @@ void RXEndpoint::registerParameters()
             registerParameter(&luaGyro_QuickSetupWarningLine1, nullptr, luaGyroQuickSetupFolder.common.id);
             registerParameter(&luaGyro_QuickSetupWarningLine2, nullptr, luaGyroQuickSetupFolder.common.id);
             registerParameter(&luaGyro_QuickSetupWarningLine3, nullptr, luaGyroQuickSetupFolder.common.id);
-            registerParameter(&luaGyro_QuickSetupWarningLine4, nullptr, luaGyroQuickSetupFolder.common.id);
-            registerParameter(&luaGyro_QuickSetupWarningLine5, nullptr, luaGyroQuickSetupFolder.common.id);
 
             // Wing Type
             registerParameter(&luaGyroQuickSetup_wingType_Select, [this](propertiesCommon *item, uint8_t arg) { setTextSelectionValue(&luaGyroQuickSetup_wingType_Select, arg); }, luaGyroQuickSetupFolder.common.id);

@@ -2,9 +2,9 @@
 
 > **Warning**: This is an experimental branch not ready for prime time. **Experiment at your own risk**.
 
-> **Rate-Mode** seems to work faily well, even on Delta/Vtais.
+> **Rate Mode** seems to work faily well, even on Delta/Vtais.
 
-> **Auto-Level** Works well with IMU MPU6050 and SC7U22.  LSM6Dxx seems to loose level if you do high rotation aerobatics (tight loops, snap rolls) before engaging auto-level. Takes like 10s before it recovers to level. If you fly normally, even nice aerobatics, it works well.
+> **Auto-Level** (Angle mode/Level modes)   Works well with IMU MPU6050 and SC7U22.  LSM6Dxx seems to loose level if you do high rotation aerobatics (tight loops, snap rolls) before engaging auto-level. Takes like 10s before it recovers to level. If you fly normally, even nice aerobatics, it works well.
 
 
 **NEW from 1.08**. New hardware\target.json is needed to enable the gyro.. See instructions at the end of the file
@@ -15,7 +15,7 @@ in the "building your own code" section.
 
 This code is an adaptation of the original gyro code created by Alex Wigen [Original Code](https://github.com/awigen/ExpressLRS/tree/add-rx-gyro-support).
 
-A lot of code has been changed from the original to make it easier to setup.  Some parts of code has been taking from other open source project, including [INAV](https://github.com/iNavFlight/inav), and [OpenXSensor Gyro](https://github.com/frankiearzu/oXs_on_RP2040).
+A lot of code has been changed from the original to make it easier to setup.  Some parts of code has been based on code from  [INAV](https://github.com/iNavFlight/inav), 
 
 ## Feature list
 - [x] Quick Model Setup
@@ -30,7 +30,7 @@ A lot of code has been changed from the original to make it easier to setup.  So
   
 - [x] Gyro Settings
   - [x] Fight Mode parameters configurable per flight mode.
-    - [x] Rate (Wind Rejection), Envelope (like Spektrum RC SAFE envelope), and Auto-Level
+    - [x] Rate (Wind Rejection), Envelope (like Spektrum RC SAFE envelope), Angle (Like Spektrum SAFE Auto-level), and Level
     - [x] Gains for Roll,Pitch,Yaw
     - [x] Max angle Limits for Auto-Level and Envelope
     - [x] Angle Trims  for Auto-Level and Envelope
@@ -49,8 +49,9 @@ A lot of code has been changed from the original to make it easier to setup.  So
 - [x] Multiple Flight Modes
   - [x] Gyro mode: Rate (Gyro Wind correction on)
   - [x] Gyro mode: Envelope  (Max Angle Envelope)
-  - [x] Gyro mode: Auto-Level (Auto-Level + Max angle Envelope)
-  - [x] Gyro mode: Launch (Level + pitch up)
+  - [x] Gyro mode: Angle (Auto-Level Angle-Demand)
+  - [x] Gyro mode: Level (Will only return to level when the sticks are in the center)
+  - [x] Gyro mode: Launch (Angle mode + pitch up)
   - [ ] Gyro mode: Hover (NOT READY)
 
 - [x] Stick Priority for VTail/Delta
@@ -60,10 +61,10 @@ A lot of code has been changed from the original to make it easier to setup.  So
 The general idea is:
 
 1. Flash the receiver using this branch.
-2. Configure receiver to expose `SCL`/`SDA` pins (if needed, can be done in the hardware page of the receiver WebUI)
-3. Copy the `elrs.lua` Lua script from this branch to the transmitter `SCRIPTS/TOOLS/` directory
-4. Wire the receiver to the gyro (if needed)
-5. Wire the receiver to the servos (if needed)
+2. Download and install the NEW Lua from https://github.com/ExpressLRS/Lua
+3. Wire the receiver to the gyro (if needed)
+4. Wire the receiver to the servos
+5. For external Gyros, you will need I2C connection, if not already setup, you will need to re-map some pins in the RX to work as I2C (`SCL`/`SDA`) pins, that can be done in the hardware page.
 6. Create an adequate model in the transmitter
 7. Power on the transmitter, the receiver, and bind/connect as usual
 8. Run the Lua script to configure the gyro
@@ -88,8 +89,8 @@ It is also possible to add an external gyro to some receivers, by connecting it 
 
 ##### Receivers
 
-- BetaFPV Super-P
-- RadioMaster ER8, ER6
+- BetaFPV Super-P  (Already has an external I2C)
+- RadioMaster ER8, ER6  (You will need to reporpose some pins or serial port to work as I2C)
 
 ##### Gyros/IMU
 
@@ -104,6 +105,7 @@ Example: BetaFPV SuperP receiver with an external MPU-6050 I2C module.
 ![receiver-with-gyroscope](betafpv-mpu6050.jpg)
 
 Example: HR8E with MPU=6050 redirecting the I2C to the serial port.
+On the hardware page, the pins for serial connection has be reporposed for Gyro I2C.. Remember to erase/bank the serial pins.  Also you can use Ch7/Ch8 if you still need to use the serial port for external sensors.
 
 ![receiver-with-gyroscope2](hr8E_MPU6050.jpg)
 
@@ -129,8 +131,7 @@ Once you find the right setting, Note on the top of your `CH10` bar where it is 
 
 Video showing the configuration: [ELRS + HelloRadioSky Gryo Receivers](https://www.youtube.com/watch?v=Wk4s1B-1F_4)
 
-
-**IMPORTANT: Use the `elrs.lua` from this branch, since the gyro use multiple nested level of menus** it will show in the screen as (r17-gyro). Additionally, when you navigate to a sub-menu, the title will show in the middle. Even with that, only the current screen refreshes with changes.. not the other screens. Sometimes is better to just restart the LUA to get the most recent values.
+**IMPORTANT: Use the new LUA from https://github.com/ExpressLRS/Lua, otherwise, some menu values will not auto-refresh.
 
 The gyro settings are available through the
 [ExpressLRS Lua script](https://www.expresslrs.org/quick-start/transmitters/lua-howto/).

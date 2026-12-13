@@ -102,6 +102,10 @@ void GyroConfig::Load()
             version = 9;
         }
 
+        if (version == 9) {
+            Upgrade9To10();
+            version = 10;
+        }
 
         m_config.configVersion = GYRO_CONFIG_VERSION;
         m_modified |= EVENT_CONFIG_VERSION_CHANGED;
@@ -127,6 +131,22 @@ void GyroConfig::Upgrade8To9()
             fm->val.gainFactor = gainF;
             m_config.global.val.deprecated_gainFactor = 0;
         }
+}
+
+void GyroConfig::Upgrade9To10() 
+{
+    rx_config_gyro_fmode_t *fmRate = (rx_config_gyro_fmode_t *) GetGyroFMode(GYRO_MODE_RATE);
+    rx_config_gyro_fmode_t *fmAngle = (rx_config_gyro_fmode_t *) GetGyroFMode(GYRO_MODE_LEVEL_ANGLE);
+    rx_config_gyro_fmode_t *fmHorizon = (rx_config_gyro_fmode_t *) GetGyroFMode(GYRO_MODE_LEVEL_HORIZON);
+
+    // Copy Angle setup Level, Stick Priority 50%
+    fmHorizon->raw = fmAngle->raw;
+    fmHorizon->val.stickPri = STICK_PRIORITY_50;
+
+    // Move Trims from Angle to Rate
+    fmRate->val.trimPitch = fmAngle->val.trimPitch;
+    fmRate->val.trimRoll = fmAngle->val.trimRoll;
+
 }
 
 
@@ -254,7 +274,7 @@ void GyroConfig::SetDefaults(bool commit)
         SetGyroModePos(p, GYRO_MODE_OFF);
     }
     SetGyroModePos(1, GYRO_MODE_RATE);
-    SetGyroModePos(2, GYRO_MODE_LEVEL);
+    SetGyroModePos(2, GYRO_MODE_LEVEL_ANGLE);
     SetGyroModePositions(3);
 
     for (int fm = GYRO_MODE_RATE; fm <= GYRO_MODE_LAST_ACTIVE; fm++)
@@ -271,7 +291,7 @@ void GyroConfig::SetDefaults(bool commit)
 
         // For Auto-Level/Envelope
         tmp.val.maxAnglePitch = 40;
-        tmp.val.maxAngleRoll = 70;
+        tmp.val.maxAngleRoll = 90;
 
         // For Auto-Level/Launch
         tmp.val.trimPitch = (fm == GYRO_MODE_LAUNCH) ? 10 : 0;

@@ -100,7 +100,7 @@ float PID::calculate(const float _setpoint, const float _pv)
 #if defined(DEBUG_LOG)
 void PID::debug(const char *header) const
 {
-    DBGLN("%s Setpoint: %5.2f PV: %5.2f I:%5.2f D:%5.2f Error: %5.2f Out: %5.2f",
+    DBGLN("%s Setpoint: %f PV: %f I:%f D:%f Error: %f Out: %f",
         header, setpoint, pv, Iout, Dout, error, output);
 }
 #endif

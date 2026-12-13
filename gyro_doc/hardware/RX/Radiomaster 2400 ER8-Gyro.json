@@ -31,7 +31,7 @@
     "spi_miso": 34,
     "spi_mosi": 18,
 
-    "gyro_type": 2,
+    "gyro_type": 3,
     "gyro_nss": 10,
     "gyro_int": 35,
 

@@ -2685,6 +2685,23 @@
             }
         }
     },
+    "LightFin": {
+        "name": "LightFin",
+        "rx_2400": {
+            "LightFinNano": {
+                "product_name": "LightFin Nano Gyro 2.4GHz RX",
+                "lua_name": "LGT Nano 2G4 RX",
+                "layout_file": "LightFin Nano.json",
+                "overlay": {
+                    "gyro_type": 3
+                },
+                "upload_methods": ["uart", "wifi"],
+                "min_version": "3.3.0",
+                "platform": "esp32",
+                "firmware": "Unified_ESP32C3_2400_RX"
+            }
+        }
+    },
     "matek": {
         "name": "Matek Systems",
         "rx_2400": {
@@ -3266,7 +3283,7 @@
                 "firmware": "Unified_ESP32_2400_RX"
             },
             "er8gS": {
-                "product_name": "RadioMaster ER8-GSR (Gyro) 2.4GHz Diversity+8xPWM RX",
+                "product_name": "RadioMaster ER8-GRS (Gyro) 2.4GHz Diversity+8xPWM RX",
                 "lua_name": "RM ER8-Gyro",
                 "layout_file": "Radiomaster 2400 ER8-Gyro.json",
                 "upload_methods": ["uart", "wifi"],

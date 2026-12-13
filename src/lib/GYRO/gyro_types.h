@@ -2,6 +2,9 @@
 #include "config.h"
 #include <cstdint>
 
+#define radToDeg(angleInRadians) ((angleInRadians) * (float)RAD_TO_DEG)
+#define degToRad(angleInDegrees) ((angleInDegrees) * (float)DEG_TO_RAD)
+
 typedef union {
     struct
     {
@@ -42,15 +45,15 @@ typedef enum
     GYRO_MODE_OFF = 0,
     GYRO_MODE_RATE,
     GYRO_MODE_ENVELOPE,
-    GYRO_MODE_LEVEL,
+    GYRO_MODE_LEVEL_ANGLE,
     GYRO_MODE_LAUNCH,
     GYRO_MODE_HOVER,
-    GYRO_MODE_FUTURE1,
+    GYRO_MODE_LEVEL_HORIZON,
     GYRO_MODE_FUTURE2,
     GYRO_MODE_FUTURE3,
     GYRO_MODE_FUTURE4,
     GYRO_MODE_END,
-    GYRO_MODE_LAST_ACTIVE = GYRO_MODE_HOVER,
+    GYRO_MODE_LAST_ACTIVE = GYRO_MODE_LEVEL_HORIZON,
     GYRO_MODE_MAX = GYRO_MODE_END
 } gyro_mode_t;
 
@@ -113,6 +116,7 @@ typedef enum
 {
     GYRO_UI_USE_RATE,
     GYRO_UI_STICK_PRIORITY,
+    GYRO_UI_GAIN_FACTOR,
     GYRO_UI_TRIMS,
     GYRO_UI_GAINS,
     GYRO_UI_MAX_ANGLE
@@ -147,7 +151,7 @@ typedef union __attribute__((packed)) {
             gainYaw : 8,
 
             maxAnglePitch : 7, // Max 90
-            maxAngleRoll : 7,
+            maxAngleRoll : 7,  // Max 120
 
             trimPitch : 6, // Max +- 31  (Any value > 31 is negative. see the helper functions for this)
             trimRoll : 6,

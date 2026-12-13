@@ -5,9 +5,9 @@
 #include "ahrs/ahrs.h"
 #include "gyro_types.h"
 #include "modes/mode.h"
-#include "pid.h"
+//#include "pid.h"
 
-#define GYRO_CODE_VERSION 1.20
+#define GYRO_CODE_VERSION 1.21
 
 #define GYRO_US_MIN 885 // was 988
 #define GYRO_US_MID 1500
@@ -36,6 +36,7 @@ public:
     uint8_t getStatusBits();
     const char *getNextAction();
     gyro_mode_t getMode();
+    const char * getModeName();
     int8_t getModePosition() const { return mode_position; }
     void mixerInput();
     void mixerOutput(uint8_t ch, uint16_t *us);
@@ -82,6 +83,7 @@ private:
 };
 
 extern Gyro gyro;
+extern GyroConfig *gyroConfig;
 
 // configure PID controllers from LUA gains for each axis with the specified limit
 // (typically 1.0). Set a limit to 0.0 to disable PID control on an axis.
@@ -93,7 +95,4 @@ void configure_pid_gains(PID *pid, const rx_config_gyro_PID_t *pid_params, int8_
 void gyroSetConfigDefaults();
 void gyroUpgrade(uint8_t version);
 bool gyroIsVisible(gyro_mode_t fm, gyro_ui_vibility_t category);
-
-extern int8_t gyro_trim_encode(int8_t n);
-extern int8_t gyro_trim_decode(int8_t n);
 #endif
