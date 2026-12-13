@@ -455,6 +455,10 @@ bool ICACHE_RAM_ATTR UnpackChannelData8ch(OTA_Packet_s const * const otaPktPtr, 
     {
         chDstLow = 0;
         chDstHigh = (ota8->rc.isHighAux) ? 8 : 4;
+        if (ota8->rc.isHighAux)
+        {
+            OtaNumChannels = 12;
+        }
         // For 8ch and 12ch mode, Arm status is placed in CH14/AUX10 just like non-fullres
         channelData[13] = BIT_to_CRSF(isArmed);
     }
