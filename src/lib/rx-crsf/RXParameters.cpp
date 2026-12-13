@@ -397,8 +397,12 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
         }
     }
     else if (!OPT_PWM_OUT_ONLY)
-    {   // otherwise allow any pin to be either RX or TX but only once
-        if (serial1txAssigned && !serial1rxAssigned)
+    {   // otherwise allow any pin the primary Serial doesn't always use to be either RX or TX but only once
+        if (isPrimarySerialPin(GPIO_PIN_PWM_OUTPUTS[arg-1]))
+        {
+            pModeString = no2Options;
+        }
+        else if (serial1txAssigned && !serial1rxAssigned)
         {
             pModeString = serial1_RX;
         }

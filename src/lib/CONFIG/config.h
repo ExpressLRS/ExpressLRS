@@ -345,4 +345,10 @@ private:
 
 extern RxConfig config;
 
+/**
+ * @brief True if the primary Serial uses this output pin whatever the outputs are set to, so no
+ * other serial port can use it: the target's own Serial pins, and in debug builds both UART0 pins
+ */
+bool isPrimarySerialPin(int8_t pin);
+
 #endif

@@ -1484,4 +1484,21 @@ void RxConfig::ReturnLoan()
     }
 }
 
+bool isPrimarySerialPin(int8_t pin)
+{
+    if (pin == UNDEF_PIN)
+    {
+        return false;
+    }
+#if defined(DEBUG_LOG) || defined(DEBUG_RCVR_LINKSTATS)
+    // Logging keeps both UART0 pins (see getSerialPins() in rx_main.cpp)
+    if (pin == U0RXD_GPIO_NUM || pin == U0TXD_GPIO_NUM)
+    {
+        return true;
+    }
+#endif
+    // UART0 always starts on the target's own Serial pins (see getSerialPins() in rx_main.cpp)
+    return pin == GPIO_PIN_RCSIGNAL_RX || pin == GPIO_PIN_RCSIGNAL_TX;
+}
+
 #endif
