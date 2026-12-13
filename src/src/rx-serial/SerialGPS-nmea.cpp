@@ -151,6 +151,7 @@ void SerialGPS::splitSentenceFields(char *sentence, uint8_t size, gpsFieldParser
 {
     uint8_t fieldIdx = 0;
     char *fieldStart = sentence;
+    bool activeRmc = false;
 
     //sentence[size] = 0; DBG(sentence);
     for (unsigned i=0; i<size; ++i)
@@ -158,7 +159,15 @@ void SerialGPS::splitSentenceFields(char *sentence, uint8_t size, gpsFieldParser
         if (sentence[i] == ',' || sentence[i] == '*')
         {
             sentence[i] = 0;
-            callback(this, fieldIdx, fieldStart);
+            // RMC status applies to motion only. Keep parsing UTC even with a void fix.
+            if (callback == &fieldParseRMC && fieldIdx == 2)
+            {
+                activeRmc = fieldStart[0] == 'A' && fieldStart[1] == 0;
+            }
+            if (callback != &fieldParseRMC || activeRmc || (fieldIdx != 7 && fieldIdx != 8))
+            {
+                callback(this, fieldIdx, fieldStart);
+            }
             fieldStart = &sentence[i+1];
             ++fieldIdx;
         }
@@ -232,6 +241,33 @@ void SerialGPS::fieldParseRMC(SerialGPS *ctx, uint8_t fieldIdx, char *field)
             ctx->gpsData.minute = time_ms % 100;
             time_ms /= 100;
             ctx->gpsData.hour = time_ms % 100;
+            break;
+        }
+        case 7: // Speed over ground (knots)
+        case 8: // Course over ground (degrees)
+        {
+            // Reject malformed fields without overwriting a previous VTG reading.
+            const char *end = field;
+            while (*end >= '0' && *end <= '9') ++end;
+            if (end == field || end - field > 4) return;
+            if (*end == '.')
+            {
+                ++end;
+                if (!*end) return;
+                while (*end >= '0' && *end <= '9') ++end;
+            }
+            if (*end) return;
+
+            if (fieldIdx == 7)
+            {
+                const int32_t knots1000 = parseDecimalToScaled(field, 1000);
+                ctx->gpsData.speed = (knots1000 * 1852LL + 5000) / 10000;
+            }
+            else
+            {
+                const int32_t course = parseDecimalToScaled(field, 100);
+                if (course < 36000) ctx->gpsData.heading = course;
+            }
             break;
         }
         case 9: // Date: DDMMYY
