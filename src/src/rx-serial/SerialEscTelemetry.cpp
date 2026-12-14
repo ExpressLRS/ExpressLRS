@@ -25,7 +25,7 @@ void SerialEscTelemetry::scheduleTelemetry()
 
     // Battery and RPM are sent on alternating frames. Temperature and BEC voltage
     // are interleaved at a lower rate to avoid consuming the telemetry link.
-    if ((decoded.hasVoltage || decoded.hasCurrent || decoded.hasConsumedMah) && (validFrameCount & 1U) != 0)
+    if (decoded.hasVoltage && (validFrameCount & 1U) != 0)
     {
         sendCRSFbattery();
     }
@@ -54,8 +54,9 @@ void SerialEscTelemetry::sendCRSFbattery()
 
     // Pack voltage, current and consumed capacity share the standard CRSF battery sensor.
     CRSF_MK_FRAME_T(crsf_sensor_battery_t) crsfBattery {};
-    // The battery sensor has no way to mark a value as missing, so send 0.
-    crsfBattery.p.voltage = htobe16(decoded.hasVoltage ? decoded.voltageDeciVolts : 0);
+    // Only sent with a voltage, so a missing pack voltage never shows as 0 V. The battery
+    // sensor has no way to mark a value as missing, so missing current or capacity is sent as 0.
+    crsfBattery.p.voltage = htobe16(decoded.voltageDeciVolts);
     crsfBattery.p.current = htobe16(decoded.hasCurrent ? decoded.currentDeciAmps : 0);
     crsfBattery.p.capacity = toBigEndian24(decoded.hasConsumedMah ? decoded.consumedMah : 0);
     crsfBattery.p.remaining = 0;
