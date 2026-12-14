@@ -8,6 +8,8 @@
 // Shared base for receive-only ESC telemetry bridges.
 // Derived classes parse their own frames into `decoded` and call scheduleTelemetry();
 // the base translates the decoded values to standard CRSF telemetry frames.
+// The base never clears the has* flags. Derived classes own them and set or clear
+// each one on every frame, as some protocols do not carry every value in every frame.
 class SerialEscTelemetry : public SerialIO
 {
 public:
