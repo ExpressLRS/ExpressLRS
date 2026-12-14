@@ -2,10 +2,6 @@
 
 #include "freqTable.h"
 #include "msptypes.h"
-#if defined(PLATFORM_ESP32)
-#include <hal/uart_ll.h>
-#endif
-
 #define SMARTAUDIO_MAX_FRAME_SIZE 32
 #define SMARTAUDIO_HEADER_DUMMY 0x00 // Page 2: "The SmartAudio line needs to be low before a frame is sent. If the host MCU can’t handle this, it can be done by sending a 0x00 dummy byte in front of the actual frame."
 #define SMARTAUDIO_HEADER_1 0xAA
@@ -19,38 +15,24 @@
 
 GENERIC_CRC8 crc(SMARTAUDIO_CRC_POLY);
 
-SerialSmartAudio::SerialSmartAudio(Stream &out, Stream &in, int8_t serial1TXpin) : SerialIO(&out, &in)
+SerialSmartAudio::SerialSmartAudio(Stream &out, Stream &in, int8_t halfDuplexPin, uint8_t uartNum)
+    : SerialIO(&out, &in)
+#if defined(PLATFORM_ESP32)
+    , halfDuplex(halfDuplexPin, uartNum)
+#endif
 {
 #if defined(PLATFORM_ESP32)
-    // we are on UART1, use Serial1 TX assigned pin for half-duplex
-    UTXDoutIdx = U1TXD_OUT_IDX;
-    URXDinIdx = U1RXD_IN_IDX;
-    halfDuplexPin = serial1TXpin;
+    halfDuplex.setRX();
+#else
+    (void)halfDuplexPin;
+    (void)uartNum;
 #endif
-    setRXMode();
     crsfRouter.addConnector(this);
 }
 
 SerialSmartAudio::~SerialSmartAudio()
 {
     crsfRouter.removeConnector(this);
-}
-
-void SerialSmartAudio::setTXMode() const
-{
-#if defined(PLATFORM_ESP32)
-    pinMode(halfDuplexPin, OUTPUT);                                 // set half-duplex GPIO to OUTPUT
-    digitalWrite(halfDuplexPin, HIGH);                              // set half-duplex GPIO to high level
-    pinMatrixOutAttach(halfDuplexPin, UTXDoutIdx, false, false);    // attach GPIO as output of UART TX
-#endif
-}
-
-void SerialSmartAudio::setRXMode() const
-{
-#if defined(PLATFORM_ESP32)
-    pinMode(halfDuplexPin, INPUT_PULLUP);                           // set half-duplex GPIO to INPUT
-    pinMatrixInAttach(halfDuplexPin, URXDinIdx, false);             // attach half-duplex GPIO as input to UART RX
-#endif
 }
 
 void SerialSmartAudio::sendQueuedData(uint32_t maxBytesToSend)
@@ -65,14 +47,14 @@ void SerialSmartAudio::sendQueuedData(uint32_t maxBytesToSend)
         uint8_t frame[frameSize];
         _fifo.popBytes(frame, frameSize);
         _fifo.unlock();
-        setTXMode();
+        halfDuplex.setTX();
         _outputPort->write(frame, frameSize);
         bytesWritten += frameSize;
         lastSendTime = millis();
     }
-    if (uart_ll_is_tx_idle(UART_LL_GET_HW(1)))
+    if (halfDuplex.isTxIdle())
     {
-        setRXMode();
+        halfDuplex.setRX();
     }
 #endif
 }

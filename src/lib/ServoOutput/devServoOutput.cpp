@@ -133,7 +133,7 @@ static void servoWriteDshot(eServoOutputMode chMode, uint8_t ch, uint16_t us)
 static void servoWrite(uint8_t ch, uint16_t us)
 {
     const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
-    const eServoOutputMode chMode = (eServoOutputMode)chConfig->val.mode;
+    const eServoOutputMode chMode = chConfig->getMode();
     if (chMode >= somSerial)
     {
         // The output was switched to a serial or I2C pin since the outputs were set up (they are only
@@ -352,7 +352,7 @@ static bool initialize()
         }
 #endif
         // Mark servo pins that are being used for serial (or other purposes) as disconnected
-        auto mode = (eServoOutputMode)config.GetPwmChannel(ch)->val.mode;
+        auto mode = config.GetPwmChannel(ch)->getMode();
         if (mode >= somSerial)
         {
             pin = UNDEF_PIN;
@@ -445,7 +445,7 @@ static int event()
                 pinMode(pin, OUTPUT);
                 digitalWrite(pin, outputDrive(ch) == odInverted ? HIGH : LOW);
             }
-            const auto frequency = servoOutputModeToFrequency((eServoOutputMode)chConfig->val.mode);
+            const auto frequency = servoOutputModeToFrequency(chConfig->getMode());
             if (frequency && servoPins[ch] != UNDEF_PIN)
             {
                 auto polarity = PWM_POLARITY_NORMAL;
@@ -453,14 +453,14 @@ static int event()
                 {
                     polarity = PWM_POLARITY_INVERTED;
                 }
-                else if (outputDrive(ch) == odLowSide && chConfig->val.mode != som10KHzDuty)
+                else if (outputDrive(ch) == odLowSide && chConfig->getMode() != som10KHzDuty)
                 {
                     polarity = PWM_POLARITY_INVERTED_IDLE_LOW;
                 }
                 pwmChannels[ch] = PWM.allocate(servoPins[ch], frequency, polarity);
             }
 #if defined(PLATFORM_ESP32)
-            else if ((eServoOutputMode)chConfig->val.mode == somDShot || (eServoOutputMode)chConfig->val.mode == somDShot3D)
+            else if (chConfig->getMode() == somDShot || chConfig->getMode() == somDShot3D)
             {
                 dshotInstances[ch]->begin(DSHOT300, false); // Set DShot protocol and bidirectional DShot bool
             }
