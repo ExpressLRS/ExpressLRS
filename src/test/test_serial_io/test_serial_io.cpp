@@ -36,6 +36,7 @@ void reconfigureSerial() {}
 struct FakePwmChannel
 {
     struct { uint8_t mode; } val;
+    eServoOutputMode getMode() const { return (eServoOutputMode)val.mode; }
 };
 
 static struct
@@ -110,7 +111,8 @@ void setupConnectedDriver(SerialIO *driver, eSerialProtocol protocol)
     fakeConfig.teamracePosition = 0;
 
     serialIO = driver;
-    serial0 = {};
+    serialCtx[SERIAL0_CTX] = {};
+    serialCtx[SERIAL0_CTX].io = &serialIO;
     Serial0_device.start();
 
     OtaUpdateSerializers(smHybridOr16ch, OTA4_PACKET_SIZE);
@@ -255,7 +257,7 @@ static void test_teamrace_state_unchanged_during_incomplete_resync()
 
     crsfRCFrameAvailable();
     TEST_ASSERT_EQUAL_INT(SBUS_CALLBACK_INTERVAL_MS, Serial0_device.timeout());
-    TEST_ASSERT_EQUAL_INT(troiPass, serial0.teamraceOutputInhibitState);
+    TEST_ASSERT_EQUAL_INT(troiPass, serialCtx[SERIAL0_CTX].teamraceOutputInhibitState);
     TEST_ASSERT_TRUE(teamraceHasModelMatch);
     out.output.clear();
 
@@ -266,7 +268,7 @@ static void test_teamrace_state_unchanged_during_incomplete_resync()
 
     TEST_ASSERT_EQUAL_INT(DURATION_IMMEDIATELY, Serial0_device.timeout());
     TEST_ASSERT_EQUAL_UINT32(0, out.output.size());
-    TEST_ASSERT_EQUAL_INT(troiPass, serial0.teamraceOutputInhibitState);
+    TEST_ASSERT_EQUAL_INT(troiPass, serialCtx[SERIAL0_CTX].teamraceOutputInhibitState);
     TEST_ASSERT_TRUE(teamraceHasModelMatch);
 }
 

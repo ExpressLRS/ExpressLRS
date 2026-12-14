@@ -25,6 +25,14 @@
 #include "native.h"
 #endif
 
+#if defined(PLATFORM_ESP32)
+#include <soc/soc_caps.h>
+// Serial3 runs on UART2, which only the ESP32 and ESP32-S3 have (not the ESP32-C3)
+#if SOC_UART_NUM > 2
+#define HAS_SERIAL3
+#endif
+#endif
+
 /*
  * Features
  * define features based on pins before defining pins as UNDEF_PIN

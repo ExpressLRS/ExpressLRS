@@ -75,11 +75,12 @@ export function devMockPlugin() {
             'force-tlm': true,
             'serial-protocol': 1,
             'serial1-protocol': 0,
+            'serial2-protocol': 0,
             'sbus-failsafe': 0,
             "pwm": [
                 {"config": 0, "pin": 0, "features": 12},
-                {"config": 1536, "pin": 4, "features": 12 + 16},
-                {"config": 2048, "pin": 5, "features": 12 + 16},
+                {"config": 1536, "pin": 4, "features": 12 + 16 + 384},
+                {"config": 2048, "pin": 5, "features": 12 + 16 + 384},
                 {"config": 3584, "pin": 1, "features": 1 + 4 + 8 + 16 + 32+ 64},
                 {"config": 4608, "pin": 3, "features": 2 + 4 + 8 + 16 + 32+ 64}
             ],

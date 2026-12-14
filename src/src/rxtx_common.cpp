@@ -34,18 +34,18 @@ static void setupWire()
         auto pin = GPIO_PIN_PWM_OUTPUTS[ch];
         auto pwm = config.GetPwmChannel(ch);
         // if the PWM pin is nominated as SDA or SCL, and it's not configured for I2C then undef the pins
-        if ((pin == GPIO_PIN_SCL && pwm->val.mode != somSCL) || (pin == GPIO_PIN_SDA && pwm->val.mode != somSDA))
+        if ((pin == GPIO_PIN_SCL && pwm->getMode() != somSCL) || (pin == GPIO_PIN_SDA && pwm->getMode() != somSDA))
         {
             gpio_scl = UNDEF_PIN;
             gpio_sda = UNDEF_PIN;
             break;
         }
         // If I2C pins are not defined in the hardware, then look for configured I2C
-        if (GPIO_PIN_SCL == UNDEF_PIN && pwm->val.mode == somSCL)
+        if (GPIO_PIN_SCL == UNDEF_PIN && pwm->getMode() == somSCL)
         {
             gpio_scl = pin;
         }
-        if (GPIO_PIN_SCL == UNDEF_PIN && pwm->val.mode == somSDA)
+        if (GPIO_PIN_SCL == UNDEF_PIN && pwm->getMode() == somSDA)
         {
             gpio_sda = pin;
         }

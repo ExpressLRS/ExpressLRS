@@ -32,24 +32,15 @@ constexpr uint8_t SIZE_8BIT = 1;
 constexpr uint8_t SIZE_16BIT = 2;
 constexpr uint8_t SIZE_24BIT = 3;
 
-SerialHoTT_TLM::SerialHoTT_TLM(Stream &out, Stream &in, const int8_t serial1TXpin)
+SerialHoTT_TLM::SerialHoTT_TLM(Stream &out, Stream &in, const int8_t halfDuplexPin, const uint8_t uartNum)
     : SerialIO(&out, &in)
-{
 #if defined(PLATFORM_ESP32)
-    if (serial1TXpin == UNDEF_PIN)
-    {
-        // we are on UART0, use default TX pin for half duplex if not defined otherwise
-        UTXDoutIdx = U0TXD_OUT_IDX;
-        URXDinIdx = U0RXD_IN_IDX;
-        halfDuplexPin = GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN ? U0TXD_GPIO_NUM : GPIO_PIN_RCSIGNAL_TX;
-    }
-    else
-    {
-        // we are on UART1, use Serial1 TX assigned pin for half duplex
-        UTXDoutIdx = U1TXD_OUT_IDX;
-        URXDinIdx = U1RXD_IN_IDX;
-        halfDuplexPin = serial1TXpin;
-    }
+    , halfDuplex(halfDuplexPin, uartNum)
+#endif
+{
+#if !defined(PLATFORM_ESP32)
+    (void)halfDuplexPin;
+    (void)uartNum;
 #endif
 
     uint32_t now = millis();
@@ -65,20 +56,17 @@ int SerialHoTT_TLM::getMaxSerialReadSize()
     return HOTT_MAX_BUF_LEN - hottInputBuffer.size();
 }
 
-void SerialHoTT_TLM::setTXMode()
+void SerialHoTT_TLM::setTXMode() const
 {
 #if defined(PLATFORM_ESP32)
-    pinMode(halfDuplexPin, OUTPUT);                                 // set half duplex GPIO to OUTPUT
-    digitalWrite(halfDuplexPin, HIGH);                              // set half duplex GPIO to high level
-    pinMatrixOutAttach(halfDuplexPin, UTXDoutIdx, false, false);    // attach GPIO as output of UART TX
+    halfDuplex.setTX();
 #endif
 }
 
-void SerialHoTT_TLM::setRXMode()
+void SerialHoTT_TLM::setRXMode() const
 {
 #if defined(PLATFORM_ESP32)
-    pinMode(halfDuplexPin, INPUT_PULLUP);                           // set half duplex GPIO to INPUT
-    pinMatrixInAttach(halfDuplexPin, URXDinIdx, false);             // attach half duplex GPIO as input to UART RX
+    halfDuplex.setRX();
 #endif
 }
 

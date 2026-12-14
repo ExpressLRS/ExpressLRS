@@ -1311,6 +1311,16 @@ RxConfig::SetDefaults(bool commit)
                 mode = somSerial1TX;
             }
 #endif
+#if defined(HAS_SERIAL3)
+            else if (GPIO_PIN_PWM_OUTPUTS[ch] == GPIO_PIN_SERIAL2_RX)
+            {
+                mode = somSerial2RX;
+            }
+            else if (GPIO_PIN_PWM_OUTPUTS[ch] == GPIO_PIN_SERIAL2_TX)
+            {
+                mode = somSerial2TX;
+            }
+#endif
         }
         uint16_t failsafeUs = ch == 2 ? US_CHANNEL_VALUE_EXT_MIN : US_CHANNEL_VALUE_CENTER; // ch2 is throttle, failsafe it to 880
         if (ch < PWM_FAILSAFE_DEFAULTS_COUNT)
@@ -1351,7 +1361,7 @@ RxConfig::SetPwmChannel(uint8_t ch, uint16_t failsafe, uint8_t inputCh, bool inv
     newConfig.val.failsafe = failsafe;
     newConfig.val.inputChannel = inputCh;
     newConfig.val.inverted = inverted;
-    newConfig.val.mode = mode;
+    newConfig.setMode(mode);
     newConfig.val.stretched = stretched;
     if (pwm->raw == newConfig.raw)
         return;
@@ -1409,6 +1419,17 @@ void RxConfig::SetSerial1Protocol(eSerial1Protocol serialProtocol)
     if (m_config.serial1Protocol != serialProtocol)
     {
         m_config.serial1Protocol = serialProtocol;
+        m_modified |= EVENT_CONFIG_SERIAL_CHANGE;
+    }
+}
+#endif
+
+#if defined(HAS_SERIAL3)
+void RxConfig::SetSerial2Protocol(eSerial1Protocol serialProtocol)
+{
+    if (m_config.serial2Protocol != serialProtocol)
+    {
+        m_config.serial2Protocol = serialProtocol;
         m_modified |= EVENT_CONFIG_SERIAL_CHANGE;
     }
 }
