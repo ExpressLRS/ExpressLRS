@@ -747,6 +747,13 @@ TxConfig::SetDefaults(bool commit)
 
     m_config.version = TX_CONFIG_VERSION | TX_CONFIG_MAGIC;
     m_config.powerFanThreshold = PWR_250mW;
+    #if defined(FAN_THRESHOLD)
+        // PWR_COUNT is the value used for "Never" (above the highest power level)
+        if (FAN_THRESHOLD >= PWR_10mW && FAN_THRESHOLD <= PWR_COUNT)
+        {
+            m_config.powerFanThreshold=FAN_THRESHOLD;
+        }
+    #endif
     m_modified = ALL_CHANGED;
 
     // Set defaults for button 1

@@ -111,6 +111,7 @@ typedef enum {
     X(HARDWARE_misc_gsensor_int, "misc_gsensor_int", INT) \
     X(HARDWARE_misc_buzzer, "misc_buzzer", INT) \
     X(HARDWARE_misc_fan_en, "misc_fan_en", INT) \
+    X(HARDWARE_misc_fan_thresh, "misc_fan_thresh", INT) \
     X(HARDWARE_misc_fan_pwm, "misc_fan_pwm", INT) \
     X(HARDWARE_misc_fan_pwm_freq, "misc_fan_pwm_freq", INT) \
     X(HARDWARE_misc_fan_tacho, "misc_fan_tacho", INT) \

@@ -728,6 +728,17 @@ const HARDWARE_SCHEMA = [
                 desc: 'Pin used to enable a cooling FAN (active HIGH)'
             },
             {
+                id: 'misc_fan_thresh',
+                label: 'Fan Initial Thresh',
+                type: 'select',
+                options: [
+                    {value: 0, label: '10mW'}, {value: 1, label: '25mW'}, {value: 2, label: '50mW'},
+                    {value: 3, label: '100mW'}, {value: 4, label: '250mW'}, {value: 5, label: '500mW'},
+                    {value: 6, label: '1000mW'}, {value: 7, label: '2000mW'}, {value: 8, label: 'Never'}
+                ],
+                desc: 'Power level at which the fan turns on (Never: fan always off)'
+            },
+            {
                 id: 'misc_fan_pwm',
                 label: 'Fan PWM pin',
                 type: 'uint',

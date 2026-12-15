@@ -131,6 +131,7 @@
 
 // Misc sensors & things
 #define GPIO_PIN_FAN_EN hardware_pin(HARDWARE_misc_fan_en)
+#define FAN_THRESHOLD hardware_int(HARDWARE_misc_fan_thresh)
 #define GPIO_PIN_FAN_PWM hardware_pin(HARDWARE_misc_fan_pwm)
 #define FAN_PWM_FREQ hardware_int(HARDWARE_misc_fan_pwm_freq)
 #define GPIO_PIN_FAN_TACHO hardware_pin(HARDWARE_misc_fan_tacho)
