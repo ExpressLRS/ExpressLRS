@@ -16,8 +16,6 @@ const pwmModeToConfig = (mode) => ((mode & 15) << 16) | (((mode >> 4) & 1) << 24
 
 @customElement('connections-panel')
 class ConnectionsPanel extends LitElement {
-    pinModes = []
-
     createRenderRoot() {
         this._onFormEdited = this._onFormEdited.bind(this)
         return this
@@ -167,7 +165,6 @@ class ConnectionsPanel extends LitElement {
     }
 
     _renderConnectionPins() {
-        this.pinModes = []
         const htmlFields = []
         elrsState.config.pwm.forEach((item, index) => {
             const failsafe = (item.config & 2047) + 476; // 11 bits
@@ -214,7 +211,6 @@ class ConnectionsPanel extends LitElement {
                         (e) => {this._failsafeModeChange(e.target, index)})}</td>
                 <td><div class="mui-textfield compact"><input id="pwm_${index}_fs" value="${failsafe}" size="6" class="pwmitm" /></div></td></tr>
             `)
-            this.pinModes[index] = selectedMode
         });
         return htmlFields
     }
@@ -231,22 +227,20 @@ class ConnectionsPanel extends LitElement {
         // disable extra fields for serial & i2c pins
         setDisabled(index, Number.parseInt(pinMode.value) >= PWM_MODE_SERIAL)
 
-        const updateOthers = (value, enable) => {
-            if (value > PWM_MODE_SERIAL) { // disable others
-                elrsState.config.pwm.forEach((item, other) => {
-                    if (other !== index) {
-                        document.querySelectorAll(`#pwm_${other}_mode option`).forEach(opt => {
-                            if (opt.value === value) {
-                                opt.disabled = enable
-                            }
-                        })
-                    }
-                })
-            }
-        }
-        updateOthers(pinMode.value, true) // disable others
-        updateOthers(this.pinModes[index], false) // enable others
-        this.pinModes[index] = pinMode.value
+        this._updateSingleUseModes()
+    }
+
+    // Modes above Serial (I2C, Serial2, Serial3) can each be used by one output only: disable the ones
+    // another output currently has selected. Derived from the form, so it also undoes unsaved changes.
+    _updateSingleUseModes() {
+        const selects = elrsState.config.pwm.map((_item, index) => _(`pwm_${index}_mode`))
+        selects.forEach((select, index) => {
+            select.querySelectorAll('option').forEach(opt => {
+                const value = Number.parseInt(opt.value)
+                opt.disabled = value > PWM_MODE_SERIAL &&
+                    selects.some((other, otherIndex) => otherIndex !== index && Number.parseInt(other.value) === value)
+            })
+        })
     }
 
     _failsafeModeChange(failsafeMode, index) {
