@@ -191,3 +191,6 @@ int hardware_int(nameType name);
 float hardware_float(nameType name);
 const int16_t* hardware_i16_array(nameType name);
 const uint16_t* hardware_u16_array(nameType name);
+
+// Fixed size arrays (e.g. the servo output state) hold this many PWM outputs, more are ignored
+constexpr int HARDWARE_MAX_PWM_OUTPUTS = 16;
