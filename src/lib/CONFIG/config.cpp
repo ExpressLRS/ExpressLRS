@@ -1,3 +1,5 @@
+
+
 #include "config.h"
 #include "config_legacy.h"
 #include "common.h"
@@ -850,6 +852,11 @@ void TxConfig::SetUID(uint8_t uid[UID_LEN])
 
 #define CONFCOPY(member) m_config.member = old.member
 
+static_assert(offsetof(rx_config_t, usbJoystick) == sizeof(v11_rx_config_t),
+              "v12 USB joystick config must append after the complete v11 layout");
+static_assert(sizeof(rx_config_t) == sizeof(v11_rx_config_t) + sizeof(rx_config_t::usbJoystick),
+              "v12 USB joystick config must contain only the appended mapping records");
+
 RxConfig::RxConfig()
     : BindphraseConfigurable()
 {
@@ -896,6 +903,8 @@ void RxConfig::Load()
         case 9: // fallthrough
         case 10:
             UpgradeEepromV9V10(version); break;
+        case 11:
+            UpgradeEepromV11(); break;
     }
     m_modified = EVENT_CONFIG_MODEL_CHANGED; // anything to force write
     Commit();
@@ -1065,6 +1074,14 @@ static void PwmConfigV9(v9_rx_config_pwm_t const * const old, rx_config_pwm_t * 
     current->val.mode = toServoOutputModeCurrent(10, old->val.mode);
     current->val.narrow = old->val.narrow;
     current->val.failsafeMode = old->val.failsafeMode;
+}
+
+void RxConfig::UpgradeEepromV11()
+{
+    v11_rx_config_t old;
+    m_eeprom->Get(0, old);
+    memcpy(&m_config, &old, sizeof(old));
+    m_config.version = RX_CONFIG_VERSION | RX_CONFIG_MAGIC;
 }
 
 void RxConfig::UpgradeEepromV9V10(uint8_t ver)
@@ -1322,6 +1339,14 @@ RxConfig::SetDefaults(bool commit)
 
     m_config.teamraceChannel = AUX7; // CH11
 
+    for (uint8_t ch = 0; ch < 16; ++ch)
+    {
+        rx_config_usb_joystick_t mapping {};
+        mapping.val.type = ch < 8 ? USB_JOYSTICK_MAPPING_AXIS : USB_JOYSTICK_MAPPING_BUTTON;
+        mapping.val.axis = ch < 8 ? ch : 0;
+        m_config.usbJoystick[ch].raw = mapping.raw;
+    }
+
     if (commit)
     {
         // Prevent rebinding to the flashed UID on first boot
@@ -1372,6 +1397,20 @@ RxConfig::SetPwmChannelRaw(uint8_t ch, uint32_t raw)
 
     pwm->raw = raw;
     m_modified |= EVENT_CONFIG_PWM_CHANGE;
+}
+
+const rx_config_usb_joystick_t *RxConfig::GetUSBJoystickChannel(uint8_t ch) const
+{
+    return ch < 16 ? &m_config.usbJoystick[ch] : nullptr;
+}
+
+void RxConfig::SetUSBJoystickChannel(uint8_t ch, uint16_t raw)
+{
+    if (ch >= 16 || m_config.usbJoystick[ch].raw == raw)
+        return;
+
+    m_config.usbJoystick[ch].raw = raw;
+    m_modified |= EVENT_CONFIG_MODEL_CHANGED;
 }
 
 void

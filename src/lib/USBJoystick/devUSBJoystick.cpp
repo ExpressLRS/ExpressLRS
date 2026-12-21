@@ -8,42 +8,67 @@
 #include <USBHID.h>
 #include "OTA.h"
 #include "common.h"
+#include "config.h"
 #include "JoystickMapper.h"
 
 static_assert(USBJoystick::CHANNEL_COUNT == CRSF_NUM_CHANNELS,
               "USB joystick mapper must cover every CRSF channel");
 
-static const uint8_t reportDescriptor[] = {
-    0x05, 0x01,                         // Usage Page (Generic Desktop)
-    0x09, 0x04,                         // Usage (Joystick)
-    0xA1, 0x01,                         // Collection (Application)
-    0x85, HID_REPORT_ID_GAMEPAD,        // Report ID
-    0x09, 0x01,                         // Usage (Pointer)
-    0xA1, 0x00,                         // Collection (Physical)
-    0x09, 0x30,                         // X
-    0x09, 0x31,                         // Y
-    0x09, 0x32,                         // Z
-    0x09, 0x33,                         // Rx
-    0x09, 0x34,                         // Ry
-    0x09, 0x35,                         // Rz
-    0x09, 0x36,                         // Slider
-    0x09, 0x37,                         // Dial
-    0x16, 0x00, 0x80,                   // Logical Minimum (-32768)
-    0x26, 0xFF, 0x7F,                   // Logical Maximum (32767)
-    0x75, 0x10,                         // Report Size (16)
-    0x95, USBJoystick::AXIS_COUNT,       // Report Count
-    0x81, 0x02,                         // Input (Data, Variable, Absolute)
-    0xC0,                               // End Collection
-    0x05, 0x09,                         // Usage Page (Button)
-    0x19, 0x01,                         // Usage Minimum (Button 1)
-    0x29, USBJoystick::BUTTON_COUNT,     // Usage Maximum
-    0x15, 0x00,                         // Logical Minimum (0)
-    0x25, 0x01,                         // Logical Maximum (1)
-    0x75, 0x01,                         // Report Size (1)
-    0x95, USBJoystick::BUTTON_COUNT,     // Report Count
-    0x81, 0x02,                         // Input (Data, Variable, Absolute)
-    0xC0,                               // End Collection
-};
+constexpr size_t REPORT_DESCRIPTOR_MAX = 64;
+static uint8_t reportDescriptor[REPORT_DESCRIPTOR_MAX];
+static uint16_t reportDescriptorLength;
+
+static bool appendDescriptor(const uint8_t *items, size_t length)
+{
+    if (reportDescriptorLength + length > sizeof(reportDescriptor))
+    {
+        return false;
+    }
+    memcpy(reportDescriptor + reportDescriptorLength, items, length);
+    reportDescriptorLength += length;
+    return true;
+}
+
+#define APPEND_DESCRIPTOR(...) \
+    do { \
+        const uint8_t items[] = { __VA_ARGS__ }; \
+        if (!appendDescriptor(items, sizeof(items))) return false; \
+    } while (0)
+
+static bool buildReportDescriptor(const USBJoystick::layout_t &layout)
+{
+    reportDescriptorLength = 0;
+    APPEND_DESCRIPTOR(0x05, 0x01, 0x09, 0x04, 0xA1, 0x01,
+                      0x85, HID_REPORT_ID_GAMEPAD);
+
+    if (layout.axisCount)
+    {
+        APPEND_DESCRIPTOR(0x09, 0x01, 0xA1, 0x00);
+        for (uint8_t axis = 0; axis < layout.axisCount; axis++)
+        {
+            APPEND_DESCRIPTOR(0x09, static_cast<uint8_t>(0x30 + layout.axisUsage[axis]));
+        }
+        APPEND_DESCRIPTOR(0x16, 0x00, 0x80, 0x26, 0xFF, 0x7F,
+                          0x75, 0x10, 0x95, layout.axisCount, 0x81, 0x02, 0xC0);
+    }
+
+    if (layout.buttonCount)
+    {
+        APPEND_DESCRIPTOR(0x05, 0x09, 0x19, 0x01, 0x29, layout.buttonCount,
+                          0x15, 0x00, 0x25, 0x01, 0x75, 0x01,
+                          0x95, layout.buttonCount, 0x81, 0x02);
+        const uint8_t padding = static_cast<uint8_t>((8 - layout.buttonCount % 8) % 8);
+        if (padding)
+        {
+            APPEND_DESCRIPTOR(0x75, 0x01, 0x95, padding, 0x81, 0x03);
+        }
+    }
+
+    APPEND_DESCRIPTOR(0xC0);
+    return true;
+}
+
+#undef APPEND_DESCRIPTOR
 
 static USBCDC USBJoystickSerial(0);
 
@@ -52,13 +77,13 @@ class USBJoystickHID final : public USBHIDDevice
 public:
     USBJoystickHID()
     {
-        USBHID::addDevice(this, sizeof(reportDescriptor));
+        USBHID::addDevice(this, reportDescriptorLength);
     }
 
     uint16_t _onGetDescriptor(uint8_t *buffer) override
     {
-        memcpy(buffer, reportDescriptor, sizeof(reportDescriptor));
-        return sizeof(reportDescriptor);
+        memcpy(buffer, reportDescriptor, reportDescriptorLength);
+        return reportDescriptorLength;
     }
 
     void begin()
@@ -71,18 +96,19 @@ public:
         return hid.ready();
     }
 
-    bool send(const USBJoystick::report_t &report)
+    bool send(const uint8_t *report, size_t length)
     {
-        return hid.SendReport(HID_REPORT_ID_GAMEPAD, &report, sizeof(report), 1);
+        return hid.SendReport(HID_REPORT_ID_GAMEPAD, report, length, 1);
     }
 
 private:
     USBHID hid;
 };
 
-static USBJoystickHID joystick;
+static USBJoystickHID *joystick = nullptr;
 static volatile bool frameAvailable = false;
-static USBJoystick::report_t lastReport {};
+static USBJoystick::layout_t layout {};
+static uint8_t lastReport[USBJoystick::MAX_REPORT_LENGTH] {};
 static bool hasLastReport = false;
 static bool reportPending = false;
 static bool usbWasReady = false;
@@ -104,10 +130,25 @@ Stream *rxUSBJoystickSerial()
 
 static bool initialize()
 {
+    uint16_t mappings[USBJoystick::CHANNEL_COUNT];
+    for (uint8_t channel = 0; channel < USBJoystick::CHANNEL_COUNT; channel++)
+    {
+        mappings[channel] = config.GetUSBJoystickChannel(channel)->raw;
+    }
+
+    if (!USBJoystick::buildLayout(mappings, layout) || !buildReportDescriptor(layout))
+    {
+        return false;
+    }
+
+    static USBJoystickHID joystickStorage;
+    joystick = &joystickStorage;
     USB.productName("ExpressLRS USB Joystick");
     USB.manufacturerName("ExpressLRS");
+    // The board PID 0x1001 has a Windows driver matching MI_00 as USB Serial/JTAG.
+    USB.PID(0x0002);
     USBJoystickSerial.begin();
-    joystick.begin();
+    joystick->begin();
     return USB.begin();
 }
 
@@ -138,19 +179,19 @@ static int timeout()
 
     if (updateReport)
     {
-        USBJoystick::report_t report {};
-        if (USBJoystick::mapChannels(channels, report))
+        uint8_t report[USBJoystick::MAX_REPORT_LENGTH] {};
+        if (USBJoystick::mapChannels(channels, layout, report, layout.reportLength))
         {
-            lastReport = report;
+            memcpy(lastReport, report, layout.reportLength);
             hasLastReport = true;
             reportPending = true;
         }
     }
 
-    const bool usbReady = joystick.ready();
+    const bool usbReady = joystick->ready();
     if (usbReady && hasLastReport && (reportPending || !usbWasReady))
     {
-        reportPending = !joystick.send(lastReport);
+        reportPending = !joystick->send(lastReport, layout.reportLength);
     }
     usbWasReady = usbReady;
 

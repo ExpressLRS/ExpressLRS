@@ -46,6 +46,9 @@
 #include "WebContent.h"
 
 #include "config.h"
+#if defined(RX_USB_JOYSTICK)
+#include "JoystickMapper.h"
+#endif
 
 #if defined(RADIO_LR1121)
 #include "lr1121.h"
@@ -576,6 +579,17 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     cfg["modelid"] = config.GetModelId();
     cfg["force-tlm"] = config.GetForceTlmOff();
     cfg["vbind"] = config.GetBindStorage();
+#if defined(RX_USB_JOYSTICK)
+    settings["has_usb_joystick"] = true;
+    settings["usb_joystick_axis_count"] = USBJoystick::AXIS_COUNT;
+    settings["usb_joystick_button_count"] = USBJoystick::MAX_BUTTON_COUNT;
+    settings["usb_joystick_max_positions"] = 8;
+    const auto joystick = cfg["usb-joystick"].to<JsonArray>();
+    for (uint8_t ch = 0; ch < USBJoystick::CHANNEL_COUNT; ch++)
+    {
+      joystick.add(config.GetUSBJoystickChannel(ch)->raw);
+    }
+#endif
     for (int ch=0; ch<GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
     {
       const auto channel = cfg["pwm"][ch].to<JsonObject>();
@@ -780,8 +794,51 @@ static void JsonUidToConfig(JsonVariant &json)
     memcpy(UID, newUid, UID_LEN);
   }
 }
+#if defined(RX_USB_JOYSTICK)
+static bool JsonToUSBJoystickMappings(AsyncWebServerRequest *request, JsonVariant &json, uint16_t mappings[USBJoystick::CHANNEL_COUNT])
+{
+  const auto joystick = json["usb-joystick"].as<JsonArray>();
+  if (!joystick || joystick.size() != USBJoystick::CHANNEL_COUNT)
+  {
+    request->send(400, "text/plain", "USB joystick mapping must contain 16 channels");
+    return false;
+  }
+
+  for (uint8_t channel = 0; channel < USBJoystick::CHANNEL_COUNT; channel++)
+  {
+    if (!joystick[channel].is<long>())
+    {
+      request->send(400, "text/plain", "Invalid USB joystick mapping record");
+      return false;
+    }
+    const long raw = joystick[channel].as<long>();
+    if (raw < 0 || raw > 0xffff)
+    {
+      request->send(400, "text/plain", "Invalid USB joystick mapping record");
+      return false;
+    }
+    mappings[channel] = static_cast<uint16_t>(raw);
+  }
+  if (!USBJoystick::validateMappings(mappings))
+  {
+    request->send(400, "text/plain", "Invalid USB joystick mapping layout");
+    return false;
+  }
+  return true;
+}
+#endif
+
 static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &json)
 {
+#if defined(RX_USB_JOYSTICK)
+  uint16_t joystickMappings[USBJoystick::CHANNEL_COUNT];
+  const bool updateUSBJoystick = json["usb-joystick"].is<JsonVariant>();
+  if (updateUSBJoystick && !JsonToUSBJoystickMappings(request, json, joystickMappings))
+  {
+    return;
+  }
+#endif
+
   uint8_t protocol = json["serial-protocol"] | 0;
   config.SetSerialProtocol((eSerialProtocol)protocol);
 
@@ -801,6 +858,17 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
   config.SetForceTlmOff(forceTlm != 0);
 
   config.SetBindStorage((rx_config_bindstorage_t)(json["vbind"] | 0));
+
+#if defined(RX_USB_JOYSTICK)
+  if (updateUSBJoystick)
+  {
+    for (uint8_t channel = 0; channel < USBJoystick::CHANNEL_COUNT; channel++)
+    {
+      config.SetUSBJoystickChannel(channel, joystickMappings[channel]);
+    }
+  }
+#endif
+
   JsonUidToConfig(json);
 
   JsonArray pwm = json["pwm"].as<JsonArray>();
