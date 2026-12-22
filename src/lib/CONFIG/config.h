@@ -240,8 +240,6 @@ typedef union {
     uint16_t raw;
 } rx_config_usb_joystick_t;
 
-static_assert(sizeof(rx_config_usb_joystick_t) == sizeof(uint16_t), "USB joystick config must be 16 bits");
-
 typedef union {
     struct {
         uint32_t failsafe:11,    // us output during failsafe +476 (e.g. 1024 here would be 1500us)

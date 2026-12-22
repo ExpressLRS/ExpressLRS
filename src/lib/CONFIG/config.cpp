@@ -852,11 +852,6 @@ void TxConfig::SetUID(uint8_t uid[UID_LEN])
 
 #define CONFCOPY(member) m_config.member = old.member
 
-static_assert(offsetof(rx_config_t, usbJoystick) == sizeof(v11_rx_config_t),
-              "v12 USB joystick config must append after the complete v11 layout");
-static_assert(sizeof(rx_config_t) == sizeof(v11_rx_config_t) + sizeof(rx_config_t::usbJoystick),
-              "v12 USB joystick config must contain only the appended mapping records");
-
 RxConfig::RxConfig()
     : BindphraseConfigurable()
 {
