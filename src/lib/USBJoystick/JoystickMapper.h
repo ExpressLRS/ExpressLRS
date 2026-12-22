@@ -8,7 +8,7 @@
 namespace USBJoystick
 {
 constexpr uint8_t AXIS_COUNT = 8;
-constexpr uint8_t MAX_BUTTON_COUNT = 32;
+constexpr uint8_t MAX_BUTTON_COUNT = 128;
 constexpr uint8_t CHANNEL_COUNT = 16;
 constexpr uint8_t MAX_REPORT_LENGTH = AXIS_COUNT * 2 + (MAX_BUTTON_COUNT + 7) / 8;
 constexpr uint8_t NO_CHANNEL = 0xff;

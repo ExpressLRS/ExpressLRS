@@ -111,13 +111,22 @@ static void test_duplicate_axes_and_empty_layout_are_rejected()
 static void test_button_capacity_and_invalid_records_are_rejected()
 {
     uint16_t mappings[USBJoystick::CHANNEL_COUNT] {};
-    for (uint8_t channel = 0; channel < 4; channel++)
+    for (uint8_t channel = 0; channel < USBJoystick::CHANNEL_COUNT; channel++)
     {
         mappings[channel] = buttonMapping(8);
     }
     TEST_ASSERT_TRUE(USBJoystick::validateMappings(mappings));
-    mappings[4] = buttonMapping(1);
-    TEST_ASSERT_FALSE(USBJoystick::validateMappings(mappings));
+
+    USBJoystick::layout_t layout {};
+    TEST_ASSERT_TRUE(USBJoystick::buildLayout(mappings, layout));
+    TEST_ASSERT_EQUAL_UINT8(USBJoystick::MAX_BUTTON_COUNT, layout.buttonCount);
+
+    uint32_t channels[USBJoystick::CHANNEL_COUNT];
+    setChannels(channels);
+    channels[15] = CRSF_CHANNEL_VALUE_STD_MAX;
+    uint8_t report[USBJoystick::MAX_REPORT_LENGTH] {};
+    TEST_ASSERT_TRUE(USBJoystick::mapChannels(channels, layout, report, layout.reportLength));
+    TEST_ASSERT_EQUAL_HEX8(0x80, report[15]);
 
     mappings[0] = 3;
     TEST_ASSERT_FALSE(USBJoystick::validateMappings(mappings));
