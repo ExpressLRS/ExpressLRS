@@ -254,6 +254,40 @@ static void test_nmea_no_fix_zeroes_position(void)
     teardownDriver();
 }
 
+static void checkRmcMotion(std::string sentence, uint16_t speed, uint16_t course)
+{
+    setupDriver();
+    port->feed(nmea("GPVTG,054.7,T,034.4,M,005.5,N,010.2,K"));
+    port->feed(sentence);
+    port->feed(nmea("GPGGA,123519.00,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,"));
+    pump();
+
+    TEST_ASSERT_EQUAL_UINT32(1, connector->count(CRSF_FRAMETYPE_GPS));
+    const uint8_t *p = connector->lastPayload(CRSF_FRAMETYPE_GPS);
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_UINT16(speed, be16(p + 8));
+    TEST_ASSERT_EQUAL_UINT16(course, be16(p + 10));
+    teardownDriver();
+}
+
+static void test_nmea_rmc_motion(void)
+{
+    checkRmcMotion(nmea("GPRMC,123519,A,,,,,022.4,084.4,270725,,"), 414, 8440);
+    checkRmcMotion(nmea("GNRMC,123519,A,,,,,0.0,0.0,270725,,"), 0, 0);
+    checkRmcMotion(nmea("GNRMC,123519,A,,,,,10,,270725,,"), 185, 5470);
+    checkRmcMotion(nmea("GPRMC,123519,A,,,,,,359.99,270725,,"), 102, 35999);
+}
+
+static void test_nmea_invalid_rmc_preserves_vtg(void)
+{
+    checkRmcMotion(nmea("GPRMC,123519,V,,,,,12,90,270725,,"), 102, 5470);
+    checkRmcMotion(nmea("GNRMC,123519,,,,,,12,90,270725,,"), 102, 5470);
+    checkRmcMotion(nmea("GPRMC,123519,A,,,,,12x,361,270725,,"), 102, 5470);
+    std::string bad = nmea("GPRMC,123519,A,,,,,12,90,270725,,");
+    bad[bad.find("12,90")] = '2';
+    checkRmcMotion(bad, 102, 5470);
+}
+
 static void test_nmea_time(void)
 {
     setupDriver();
@@ -1035,6 +1069,8 @@ int main(int argc, char **argv)
     RUN_TEST(test_nmea_southwest_is_negative);
     RUN_TEST(test_nmea_no_fix_zeroes_position);
     RUN_TEST(test_nmea_time);
+    RUN_TEST(test_nmea_rmc_motion);
+    RUN_TEST(test_nmea_invalid_rmc_preserves_vtg);
     RUN_TEST(test_nmea_bad_checksum_ignored);
     RUN_TEST(test_nmea_checksum_must_be_two_hex_digits);
     RUN_TEST(test_ubx_navpvt_position);
