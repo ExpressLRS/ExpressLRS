@@ -18,9 +18,9 @@ def find_port(pid):
                  if port.vid == 0x303A and port.pid == pid), None)
 
 
-def prepare_upload(source, target, upload_env):
-    upload_env.AutodetectUploadPort([upload_env])
-    upload_port = upload_env.subst("$UPLOAD_PORT")
+def prepare_upload(source, target, env):
+    env.AutodetectUploadPort([env])
+    upload_port = env.subst("$UPLOAD_PORT")
 
     selected = next((port for port in comports()
                      if port.device.lower() == upload_port.lower()), None)
@@ -41,13 +41,18 @@ def prepare_upload(source, target, upload_env):
     while time.monotonic() < deadline:
         bootloader_port = find_port(BOOTLOADER_PID)
         if bootloader_port:
-            break
+            try:
+                serial.Serial(bootloader_port.device, baudrate=115200,
+                              timeout=0.1).close()
+                break
+            except serial.SerialException:
+                bootloader_port = None
         time.sleep(0.1)
 
     if not bootloader_port:
-        raise RuntimeError("USB bootloader did not enumerate")
+        raise RuntimeError("USB bootloader port did not become ready")
 
-    flags = list(upload_env.get("UPLOADERFLAGS", []))
+    flags = list(env.get("UPLOADERFLAGS", []))
     if "--before" in flags:
         index = flags.index("--before")
         flags[index:index + 2] = ["--before", "no_reset"]
@@ -55,7 +60,7 @@ def prepare_upload(source, target, upload_env):
         flags.extend(["--before", "no_reset"])
 
     print("Uploading through %s" % bootloader_port.device)
-    upload_env.Replace(UPLOAD_PORT=bootloader_port.device, UPLOADERFLAGS=flags)
+    env.Replace(UPLOAD_PORT=bootloader_port.device, UPLOADERFLAGS=flags)
 
 
 if "ESP32S3" in env["PIOENV"] and "_RX_VIA_UART" in env["PIOENV"].upper():
