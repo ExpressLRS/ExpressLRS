@@ -4,7 +4,7 @@
 
 Implement the side objective in `USB-JOYSTICK.md`: configure the ESP32-S3 receiver USB joystick mapping through the ELRS receiver web UI.
 
-This plan depends on the main-objective `RX_USB_JOYSTICK` implementation and covers:
+This plan depends on the main-objective `USE_USB_JOYSTICK` implementation and covers:
 
 - One mapping row per CRSF input channel, CH1-CH16.
 - Mapping type `Axis`, `Button`, or `None` for every input channel.
@@ -202,7 +202,7 @@ If there are no mapped axes or buttons, reject that mapping so the receiver cann
 
 ## Web API
 
-Only expose joystick settings on receivers compiled with `RX_USB_JOYSTICK`.
+Only expose joystick settings on receivers compiled with `USE_USB_JOYSTICK`.
 
 ### GET `/config`
 
@@ -354,7 +354,7 @@ Verify manually in a browser:
 
 For quick iteration, compile only `Unified_ESP32S3_2400_RX_via_UART`.
 
-After the implementation stabilizes, compile all S3 RX radio families and confirm C3/non-S3 RX targets still exclude the feature. Verify that a USB-JTAG build continues to clear `RX_USB_JOYSTICK` and does not expose the web capability.
+After the implementation stabilizes, compile all S3 RX radio families and confirm C3/non-S3 RX targets still exclude the feature. Verify that a USB-JTAG build continues to clear `USE_USB_JOYSTICK` and does not expose the web capability.
 
 ## Hardware Validation
 

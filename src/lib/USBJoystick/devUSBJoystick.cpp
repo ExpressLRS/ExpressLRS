@@ -1,6 +1,6 @@
 #include "devUSBJoystick.h"
 
-#if defined(RX_USB_JOYSTICK)
+#if defined(USE_USB_JOYSTICK)
 
 #include <cstring>
 #include <USB.h>
@@ -44,9 +44,12 @@ static bool buildReportDescriptor(const USBJoystick::layout_t &layout)
     if (layout.axisCount)
     {
         APPEND_DESCRIPTOR(0x09, 0x01, 0xA1, 0x00);
-        for (uint8_t axis = 0; axis < layout.axisCount; axis++)
+        for (uint8_t axis = 0; axis < USBJoystick::AXIS_COUNT; axis++)
         {
-            APPEND_DESCRIPTOR(0x09, static_cast<uint8_t>(0x30 + layout.axisUsage[axis]));
+            if (layout.axisChannel[axis] != USBJoystick::NO_CHANNEL)
+            {
+                APPEND_DESCRIPTOR(0x09, static_cast<uint8_t>(0x30 + axis));
+            }
         }
         APPEND_DESCRIPTOR(0x16, 0x00, 0x80, 0x26, 0xFF, 0x7F,
                           0x75, 0x10, 0x95, layout.axisCount, 0x81, 0x02, 0xC0);
@@ -106,7 +109,7 @@ private:
 };
 
 static USBJoystickHID *joystick = nullptr;
-static volatile bool frameAvailable = false;
+static volatile bool framePending = false;
 static USBJoystick::layout_t layout {};
 static uint8_t lastReport[USBJoystick::MAX_REPORT_LENGTH] {};
 static bool hasLastReport = false;
@@ -115,16 +118,12 @@ static bool usbWasReady = false;
 
 void rxUSBJoystickFrameAvailable()
 {
-    frameAvailable = true;
+    framePending = true;
 }
 
-void rxUSBJoystickSerialBegin(unsigned long baud)
+Stream *rxUSBJoystickSerial(unsigned long baud)
 {
     USBJoystickSerial.begin(baud);
-}
-
-Stream *rxUSBJoystickSerial()
-{
     return &USBJoystickSerial;
 }
 
@@ -133,7 +132,7 @@ static bool initialize()
     uint16_t mappings[USBJoystick::CHANNEL_COUNT];
     for (uint8_t channel = 0; channel < USBJoystick::CHANNEL_COUNT; channel++)
     {
-        mappings[channel] = config.GetUSBJoystickChannel(channel)->raw;
+        mappings[channel] = config.GetUSBJoystickChannelRaw(channel);
     }
 
     if (!USBJoystick::buildLayout(mappings, layout) || !buildReportDescriptor(layout))
@@ -163,9 +162,9 @@ static int timeout()
     bool updateReport = false;
 
     noInterrupts();
-    if (frameAvailable)
+    if (framePending)
     {
-        frameAvailable = false;
+        framePending = false;
         updateReport = connectionState == connected &&
                        connectionHasModelMatch &&
                        teamraceHasModelMatch &&
@@ -177,15 +176,10 @@ static int timeout()
     }
     interrupts();
 
-    if (updateReport)
+    if (updateReport && USBJoystick::mapChannels(channels, layout, lastReport, layout.reportLength))
     {
-        uint8_t report[USBJoystick::MAX_REPORT_LENGTH] {};
-        if (USBJoystick::mapChannels(channels, layout, report, layout.reportLength))
-        {
-            memcpy(lastReport, report, layout.reportLength);
-            hasLastReport = true;
-            reportPending = true;
-        }
+        hasLastReport = true;
+        reportPending = true;
     }
 
     const bool usbReady = joystick->ready();

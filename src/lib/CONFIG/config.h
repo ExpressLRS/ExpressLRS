@@ -284,7 +284,7 @@ typedef struct __attribute__((packed)) {
                 teamracePitMode:1;  // FUTURE: Enable pit mode when disabling model
     uint8_t     targetSysId;
     uint8_t     sourceSysId;
-    rx_config_usb_joystick_t usbJoystick[16] __attribute__((aligned(4)));
+    rx_config_usb_joystick_t usbJoystick[CRSF_NUM_CHANNELS] __attribute__((aligned(4)));
 } rx_config_t;
 
 class RxConfig : public BindphraseConfigurable
@@ -310,7 +310,7 @@ public:
     uint8_t GetAntennaGroup() const { return m_config.antennaGroup; }
     bool     IsModified() const { return m_modified != 0; }
     const rx_config_pwm_t *GetPwmChannel(uint8_t ch) const { return &m_config.pwmChannels[ch]; }
-    const rx_config_usb_joystick_t *GetUSBJoystickChannel(uint8_t ch) const;
+    uint16_t GetUSBJoystickChannelRaw(uint8_t ch) const { return m_config.usbJoystick[ch].raw; }
     bool GetForceTlmOff() const { return m_config.forceTlmOff; }
     uint8_t GetRateInitialIdx() const { return m_config.rateInitialIdx; }
     eSerialProtocol GetSerialProtocol() const { return (eSerialProtocol)m_config.serialProtocol; }
@@ -336,7 +336,7 @@ public:
     void SetStorageProvider(ELRS_EEPROM *eeprom);
     void SetPwmChannel(uint8_t ch, uint16_t failsafe, uint8_t inputCh, bool inverted, uint8_t mode, uint8_t stretched);
     void SetPwmChannelRaw(uint8_t ch, uint32_t raw);
-    void SetUSBJoystickChannel(uint8_t ch, uint16_t raw);
+    void SetUSBJoystickChannelRaw(uint8_t ch, uint16_t raw);
     void SetForceTlmOff(bool forceTlmOff);
     void SetRateInitialIdx(uint8_t rateInitialIdx);
     void SetSerialProtocol(eSerialProtocol serialProtocol);

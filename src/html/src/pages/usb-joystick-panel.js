@@ -20,6 +20,7 @@ class USBJoystickPanel extends LitElement {
     render() {
         const buttonCount = this._buttonCount()
         const hasOutputs = this.mappings.some(mapping => mapping.type !== TYPE_NONE)
+        const duplicateAxes = this._hasDuplicateAxes()
         return html`
             <div class="mui-panel mui--text-title">USB Joystick</div>
             <div class="mui-panel warning-bg">
@@ -42,10 +43,10 @@ class USBJoystickPanel extends LitElement {
                     </table>
                     <div>Buttons: <b>${buttonCount}</b> / ${elrsState.settings.usb_joystick_button_count}</div>
                     ${!hasOutputs ? html`<div class="mui--text-danger">At least one axis or button is required.</div>` : ''}
-                    ${this._hasDuplicateAxes() ? html`<div class="mui--text-danger">Each USB axis can be assigned only once.</div>` : ''}
-                    ${buttonCount > elrsState.settings.usb_joystick_button_count ? html`<div class="mui--text-danger">The button mapping exceeds the 32-button limit.</div>` : ''}
+                    ${duplicateAxes ? html`<div class="mui--text-danger">Each USB axis can be assigned only once.</div>` : ''}
+                    ${buttonCount > elrsState.settings.usb_joystick_button_count ? html`<div class="mui--text-danger">The button mapping exceeds the ${elrsState.settings.usb_joystick_button_count}-button limit.</div>` : ''}
                     <button class="mui-btn mui-btn--small mui-btn--primary" type="submit"
-                            ?disabled=${!this._isValid() || !this._changed()}>
+                            ?disabled=${!this._isValid(buttonCount, hasOutputs, duplicateAxes) || !this._changed()}>
                         Save
                     </button>
                     <button class="mui-btn mui-btn--small mui--pull-right" type="button" @click=${this._reset}>
@@ -164,10 +165,10 @@ class USBJoystickPanel extends LitElement {
         return this.mappings.reduce((count, mapping) => count + (mapping.type === TYPE_BUTTON ? mapping.positions : 0), 0)
     }
 
-    _isValid() {
-        return !this._hasDuplicateAxes() &&
-            this._buttonCount() <= elrsState.settings.usb_joystick_button_count &&
-            this.mappings.some(mapping => mapping.type !== TYPE_NONE)
+    _isValid(buttonCount = this._buttonCount(), hasOutputs = this.mappings.some(mapping => mapping.type !== TYPE_NONE), duplicateAxes = this._hasDuplicateAxes()) {
+        return !duplicateAxes &&
+            buttonCount <= elrsState.settings.usb_joystick_button_count &&
+            hasOutputs
     }
 
     _changed() {

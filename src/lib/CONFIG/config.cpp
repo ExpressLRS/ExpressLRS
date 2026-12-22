@@ -1076,14 +1076,6 @@ static void PwmConfigV9(v9_rx_config_pwm_t const * const old, rx_config_pwm_t * 
     current->val.failsafeMode = old->val.failsafeMode;
 }
 
-void RxConfig::UpgradeEepromV11()
-{
-    v11_rx_config_t old;
-    m_eeprom->Get(0, old);
-    memcpy(&m_config, &old, sizeof(old));
-    m_config.version = RX_CONFIG_VERSION | RX_CONFIG_MAGIC;
-}
-
 void RxConfig::UpgradeEepromV9V10(uint8_t ver)
 {
     v9_rx_config_t old;
@@ -1112,6 +1104,14 @@ void RxConfig::UpgradeEepromV9V10(uint8_t ver)
     }
     for (unsigned ch=0; ch<16; ++ch)
         PwmConfigV9(&old.pwmChannels[ch], &m_config.pwmChannels[ch]);
+}
+
+void RxConfig::UpgradeEepromV11()
+{
+    v11_rx_config_t old;
+    m_eeprom->Get(0, old);
+    memcpy(&m_config, &old, sizeof(old));
+    m_config.version = RX_CONFIG_VERSION | RX_CONFIG_MAGIC;
 }
 
 /**
@@ -1339,7 +1339,7 @@ RxConfig::SetDefaults(bool commit)
 
     m_config.teamraceChannel = AUX7; // CH11
 
-    for (uint8_t ch = 0; ch < 16; ++ch)
+    for (uint8_t ch = 0; ch < ARRAY_SIZE(m_config.usbJoystick); ++ch)
     {
         rx_config_usb_joystick_t mapping {};
         mapping.val.type = ch < 8 ? USB_JOYSTICK_MAPPING_AXIS : USB_JOYSTICK_MAPPING_BUTTON;
@@ -1399,14 +1399,9 @@ RxConfig::SetPwmChannelRaw(uint8_t ch, uint32_t raw)
     m_modified |= EVENT_CONFIG_PWM_CHANGE;
 }
 
-const rx_config_usb_joystick_t *RxConfig::GetUSBJoystickChannel(uint8_t ch) const
+void RxConfig::SetUSBJoystickChannelRaw(uint8_t ch, uint16_t raw)
 {
-    return ch < 16 ? &m_config.usbJoystick[ch] : nullptr;
-}
-
-void RxConfig::SetUSBJoystickChannel(uint8_t ch, uint16_t raw)
-{
-    if (ch >= 16 || m_config.usbJoystick[ch].raw == raw)
+    if (ch >= ARRAY_SIZE(m_config.usbJoystick) || m_config.usbJoystick[ch].raw == raw)
         return;
 
     m_config.usbJoystick[ch].raw = raw;

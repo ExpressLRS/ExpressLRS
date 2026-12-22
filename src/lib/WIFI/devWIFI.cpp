@@ -46,7 +46,7 @@
 #include "WebContent.h"
 
 #include "config.h"
-#if defined(RX_USB_JOYSTICK)
+#if defined(USE_USB_JOYSTICK)
 #include "JoystickMapper.h"
 #endif
 
@@ -579,7 +579,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     cfg["modelid"] = config.GetModelId();
     cfg["force-tlm"] = config.GetForceTlmOff();
     cfg["vbind"] = config.GetBindStorage();
-#if defined(RX_USB_JOYSTICK)
+#if defined(USE_USB_JOYSTICK)
     settings["has_usb_joystick"] = true;
     settings["usb_joystick_axis_count"] = USBJoystick::AXIS_COUNT;
     settings["usb_joystick_button_count"] = USBJoystick::MAX_BUTTON_COUNT;
@@ -587,7 +587,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     const auto joystick = cfg["usb-joystick"].to<JsonArray>();
     for (uint8_t ch = 0; ch < USBJoystick::CHANNEL_COUNT; ch++)
     {
-      joystick.add(config.GetUSBJoystickChannel(ch)->raw);
+      joystick.add(config.GetUSBJoystickChannelRaw(ch));
     }
 #endif
     for (int ch=0; ch<GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
@@ -794,8 +794,11 @@ static void JsonUidToConfig(JsonVariant &json)
     memcpy(UID, newUid, UID_LEN);
   }
 }
-#if defined(RX_USB_JOYSTICK)
-static bool JsonToUSBJoystickMappings(AsyncWebServerRequest *request, JsonVariant &json, uint16_t mappings[USBJoystick::CHANNEL_COUNT])
+#if defined(USE_USB_JOYSTICK)
+static bool JsonToUSBJoystickMappings(
+  AsyncWebServerRequest *request,
+  JsonVariant &json,
+  uint16_t mappings[USBJoystick::CHANNEL_COUNT])
 {
   const auto joystick = json["usb-joystick"].as<JsonArray>();
   if (!joystick || joystick.size() != USBJoystick::CHANNEL_COUNT)
@@ -830,7 +833,7 @@ static bool JsonToUSBJoystickMappings(AsyncWebServerRequest *request, JsonVarian
 
 static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &json)
 {
-#if defined(RX_USB_JOYSTICK)
+#if defined(USE_USB_JOYSTICK)
   uint16_t joystickMappings[USBJoystick::CHANNEL_COUNT];
   const bool updateUSBJoystick = json["usb-joystick"].is<JsonVariant>();
   if (updateUSBJoystick && !JsonToUSBJoystickMappings(request, json, joystickMappings))
@@ -859,12 +862,12 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
 
   config.SetBindStorage((rx_config_bindstorage_t)(json["vbind"] | 0));
 
-#if defined(RX_USB_JOYSTICK)
+#if defined(USE_USB_JOYSTICK)
   if (updateUSBJoystick)
   {
     for (uint8_t channel = 0; channel < USBJoystick::CHANNEL_COUNT; channel++)
     {
-      config.SetUSBJoystickChannel(channel, joystickMappings[channel]);
+      config.SetUSBJoystickChannelRaw(channel, joystickMappings[channel]);
     }
   }
 #endif

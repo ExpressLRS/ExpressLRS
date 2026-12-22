@@ -89,7 +89,7 @@ static void test_only_configured_outputs_are_reported()
     uint8_t report[USBJoystick::MAX_REPORT_LENGTH] {};
     TEST_ASSERT_TRUE(USBJoystick::buildLayout(mappings, layout));
     TEST_ASSERT_EQUAL_UINT8(1, layout.axisCount);
-    TEST_ASSERT_EQUAL_UINT8(5, layout.axisUsage[0]);
+    TEST_ASSERT_EQUAL_UINT8(3, layout.axisChannel[5]);
     TEST_ASSERT_EQUAL_UINT8(3, layout.buttonCount);
     TEST_ASSERT_EQUAL_UINT8(3, layout.reportLength);
     TEST_ASSERT_TRUE(USBJoystick::mapChannels(channels, layout, report, layout.reportLength));

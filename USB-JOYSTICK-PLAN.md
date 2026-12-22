@@ -54,8 +54,8 @@ Axis values must be constrained to the standard CRSF channel range and linearly 
 Update the common ESP32-S3 receiver environment in `src/targets/esp32s3-rx.ini` to:
 
 - Enable `ARDUINO_USB_MODE`, matching the S3 transmitter and C3 receiver target definitions.
-- Add the dedicated `RX_USB_JOYSTICK` capability define so only S3 receivers compile the feature.
-- Keep `RX_USB_JOYSTICK` scoped to the S3 RX common environment so SX128X, SX127X, LR1121, and LR2021 S3 variants all receive it.
+- Add the dedicated `USE_USB_JOYSTICK` capability define so only S3 receivers compile the feature.
+- Keep `USE_USB_JOYSTICK` scoped to the S3 RX common environment so SX128X, SX127X, LR1121, and LR2021 S3 variants all receive it.
 
 Before implementing the full device, make a small compile probe against the pinned Arduino-ESP32 version to verify that USB HID and CDC can be instantiated together.
 
@@ -213,7 +213,7 @@ For quick iterative changes, compile only `Unified_ESP32S3_2400_RX_via_UART`. It
 
 Implemented:
 
-- `RX_USB_JOYSTICK` is enabled for the common ESP32-S3 RX target configuration.
+- `USE_USB_JOYSTICK` is enabled for the common ESP32-S3 RX target configuration.
 - Native TinyUSB HID exposes the required eight 16-bit axes and eight buttons.
 - Native TinyUSB CDC is used alongside HID so the OTG PHY is owned by one composite stack; S3 debug logging is routed to that CDC stream.
 - CRSF CH1-8 map to X, Y, Z, Rx, Ry, Rz, Slider, and Dial.

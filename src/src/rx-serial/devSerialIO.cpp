@@ -9,7 +9,7 @@
 #include "crsf_protocol.h"
 #include "device.h"
 #include "devWIFI.h"
-#if defined(RX_USB_JOYSTICK)
+#if defined(USE_USB_JOYSTICK)
 #include "devUSBJoystick.h"
 #endif
 
@@ -54,7 +54,7 @@ void ICACHE_RAM_ATTR crsfRCFrameAvailable()
 #if defined(PLATFORM_ESP32)
     serial1.frameAvailable = true;
 #endif
-#if defined(RX_USB_JOYSTICK)
+#if defined(USE_USB_JOYSTICK)
     rxUSBJoystickFrameAvailable();
 #endif
 }

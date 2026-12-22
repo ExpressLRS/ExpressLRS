@@ -2,12 +2,12 @@
 
 #include <algorithm>
 #include <cstring>
-#include <iterator>
 
 namespace USBJoystick
 {
 namespace
 {
+constexpr uint16_t MAPPING_UNUSED_MASK = 0xFE00;
 constexpr uint8_t MAPPING_TYPE_MASK = 0x03;
 constexpr uint8_t MAPPING_AXIS_SHIFT = 2;
 constexpr uint8_t MAPPING_INVERT_BIT = 5;
@@ -37,9 +37,8 @@ int16_t mapAxis(uint32_t value)
 bool buildLayout(const uint16_t mappings[CHANNEL_COUNT], layout_t &layout)
 {
     layout_t candidate {};
-    int8_t axisChannels[AXIS_COUNT];
-    std::fill(std::begin(axisChannels), std::end(axisChannels), -1);
-    uint8_t buttonPositions = 0;
+    memset(candidate.axisChannel, NO_CHANNEL, sizeof(candidate.axisChannel));
+    memset(candidate.buttonBase, NO_CHANNEL, sizeof(candidate.buttonBase));
 
     for (uint8_t channel = 0; channel < CHANNEL_COUNT; channel++)
     {
@@ -62,11 +61,13 @@ bool buildLayout(const uint16_t mappings[CHANNEL_COUNT], layout_t &layout)
         if (type == MAPPING_AXIS)
         {
             const uint8_t axis = (raw >> MAPPING_AXIS_SHIFT) & 0x07;
-            if (axisChannels[axis] != -1 || (raw >> MAPPING_POSITIONS_SHIFT) != 0)
+            if (candidate.axisChannel[axis] != NO_CHANNEL || (raw >> MAPPING_POSITIONS_SHIFT) != 0)
             {
                 return false;
             }
-            axisChannels[axis] = channel;
+            candidate.axisChannel[axis] = channel;
+            candidate.invertedAxes |= (raw & (1U << MAPPING_INVERT_BIT)) ? (1U << axis) : 0;
+            candidate.axisCount++;
             continue;
         }
 
@@ -75,32 +76,13 @@ bool buildLayout(const uint16_t mappings[CHANNEL_COUNT], layout_t &layout)
             return false;
         }
         const uint8_t positions = ((raw >> MAPPING_POSITIONS_SHIFT) & MAPPING_POSITIONS_MASK) + 1;
-        if (buttonPositions + positions > MAX_BUTTON_COUNT)
+        if (candidate.buttonCount + positions > MAX_BUTTON_COUNT)
         {
             return false;
         }
-        for (uint8_t position = 0; position < positions; position++)
-        {
-            candidate.buttonChannel[buttonPositions] = channel;
-            candidate.buttonPosition[buttonPositions] = position;
-            candidate.buttonPositions[buttonPositions] = positions;
-            buttonPositions++;
-        }
-    }
-
-    candidate.buttonCount = buttonPositions;
-    for (uint8_t axis = 0; axis < AXIS_COUNT; axis++)
-    {
-        if (axisChannels[axis] == -1)
-        {
-            continue;
-        }
-        const uint8_t source = static_cast<uint8_t>(axisChannels[axis]);
-        candidate.axisUsage[candidate.axisCount] = axis;
-        candidate.axisChannel[candidate.axisCount] = source;
-        candidate.axisInverted[candidate.axisCount] =
-            (mappings[source] & (1U << MAPPING_INVERT_BIT)) != 0;
-        candidate.axisCount++;
+        candidate.buttonBase[channel] = candidate.buttonCount;
+        candidate.buttonPositions[channel] = positions;
+        candidate.buttonCount += positions;
     }
 
     if (candidate.axisCount == 0 && candidate.buttonCount == 0)
@@ -131,47 +113,51 @@ bool mapChannels(const uint32_t channels[CHANNEL_COUNT], const layout_t &layout,
     }
 
     uint8_t nextReport[MAX_REPORT_LENGTH] {};
-    for (uint8_t axis = 0; axis < layout.axisCount; axis++)
+    uint8_t outputAxis = 0;
+    for (uint8_t axis = 0; axis < AXIS_COUNT; axis++)
     {
         const uint8_t channel = layout.axisChannel[axis];
+        if (channel == NO_CHANNEL)
+        {
+            continue;
+        }
         if (channels[channel] == CRSF_CHANNEL_VALUE_UNSET)
         {
             return false;
         }
         int16_t value = mapAxis(channels[channel]);
-        if (layout.axisInverted[axis])
+        if (layout.invertedAxes & (1U << axis))
         {
             value = static_cast<int16_t>(-1 - static_cast<int32_t>(value));
         }
-        nextReport[axis * 2] = static_cast<uint8_t>(static_cast<uint16_t>(value));
-        nextReport[axis * 2 + 1] = static_cast<uint8_t>(static_cast<uint16_t>(value) >> 8);
+        nextReport[outputAxis * 2] = static_cast<uint8_t>(static_cast<uint16_t>(value));
+        nextReport[outputAxis * 2 + 1] = static_cast<uint8_t>(static_cast<uint16_t>(value) >> 8);
+        outputAxis++;
     }
 
     const uint8_t buttonOffset = layout.axisCount * 2;
-    for (uint8_t button = 0; button < layout.buttonCount; button++)
+    for (uint8_t channel = 0; channel < CHANNEL_COUNT; channel++)
     {
-        const uint8_t channel = layout.buttonChannel[button];
+        if (layout.buttonBase[channel] == NO_CHANNEL)
+        {
+            continue;
+        }
         if (channels[channel] == CRSF_CHANNEL_VALUE_UNSET)
         {
             return false;
         }
         const uint32_t constrained = constrainChannel(channels[channel]);
-        if (layout.buttonPositions[button] == 1)
+        const uint8_t positions = layout.buttonPositions[channel];
+        const uint8_t position = positions == 1
+            ? (constrained >= CRSF_CHANNEL_VALUE_2000 ? 0 : NO_CHANNEL)
+            : ((constrained - CRSF_CHANNEL_VALUE_STD_MIN) * positions) /
+              (CRSF_CHANNEL_VALUE_STD_MAX - CRSF_CHANNEL_VALUE_STD_MIN + 1);
+        if (position == NO_CHANNEL)
         {
-            if (constrained >= CRSF_CHANNEL_VALUE_2000)
-            {
-                nextReport[buttonOffset + button / 8] |= 1U << (button % 8);
-            }
             continue;
         }
-
-        const uint32_t span = CRSF_CHANNEL_VALUE_STD_MAX - CRSF_CHANNEL_VALUE_STD_MIN + 1;
-        const uint32_t position =
-            ((constrained - CRSF_CHANNEL_VALUE_STD_MIN) * layout.buttonPositions[button]) / span;
-        if (position == layout.buttonPosition[button])
-        {
-            nextReport[buttonOffset + button / 8] |= 1U << (button % 8);
-        }
+        const uint8_t button = layout.buttonBase[channel] + position;
+        nextReport[buttonOffset + button / 8] |= 1U << (button % 8);
     }
 
     memcpy(report, nextReport, reportLength);

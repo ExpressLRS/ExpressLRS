@@ -5,7 +5,7 @@
 
 // USB JTAG and the TinyUSB joystick cannot share the ESP32-S3 OTG peripheral.
 #if defined(ESP32_S3_USB_JTAG_ENABLED)
-#undef RX_USB_JOYSTICK
+#undef USE_USB_JOYSTICK
 #endif
 
 // Used to XOR with OtaCrcInitializer and macSeed to reduce compatibility with previous versions.
