@@ -145,7 +145,7 @@ static bool initialize()
     USB.productName("ExpressLRS USB Joystick");
     USB.manufacturerName("ExpressLRS");
     // The board PID 0x1001 has a Windows driver matching MI_00 as USB Serial/JTAG.
-    USB.PID(0x1002);
+    USB.PID(0x0001);
     USBJoystickSerial.begin();
     joystick->begin();
     return USB.begin();
