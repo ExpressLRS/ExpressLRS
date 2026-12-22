@@ -66,7 +66,7 @@
 }
 
 .icon--symbols--joystick {
-    --svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 14l7.9-3.95M13.1 10.05 21 14l-9 4.5L3 14'/%3E%3Cpath d='M3 14v4l9 4.5v-4m9-4.5v4l-9 4.5'/%3E%3Cpath d='M10.9 14V7a2.5 2.5 0 1 1 2.2 0v7z'/%3E%3C/g%3E%3C/svg%3E");
+    --svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 14l7.9-3.95M13.1 10.05 21 14l-9 4.5L3 14'/%3E%3Cpath d='M3 14v4l9 4.5v-4m9-4.5v4l-9 4.5'/%3E%3Cpath d='M10.9 14V7a2.5 2.5 0 1 1 2.2 0v7z'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 .icon--symbols--voltage {
