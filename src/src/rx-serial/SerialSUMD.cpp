@@ -15,30 +15,27 @@ constexpr auto SUMD_CALLBACK_INTERVAL_MS = 10;
 
 uint32_t SerialSUMD::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData)
 {
-    // Like SBUS and PWM, send nothing before the first link, so the flight
-    // controller sees no receiver rather than valid-flagged made-up values
-    if (!linkSeen)
-    {
-        if (connectionState != connected)
-        {
-            return SUMD_CALLBACK_INTERVAL_MS;
-        }
-        linkSeen = true;
-    }
-
     const bool effectivelyFailsafed = failsafe || !connectionHasModelMatch || !teamraceHasModelMatch;
     if (effectivelyFailsafed)
     {
-        // No new frames arrive while failsafed, so keep sending on the SUMD
-        // cadence (with the failsafe flag set unless holding last position)
-        if (config.GetFailsafeMode() == FAILSAFE_NO_PULSES)
+        // Without a position to hold, send nothing so the flight controller
+        // sees no receiver rather than valid-flagged made-up values
+        if (config.GetFailsafeMode() == FAILSAFE_NO_PULSES || !hasHeldChannels)
         {
             return SUMD_CALLBACK_INTERVAL_MS;
         }
+        // No new frames arrive while failsafed, so keep sending on the SUMD
+        // cadence (with the failsafe flag set unless holding last position)
+        channelData = heldChannels;
     }
     else if (frameMissed || !frameAvailable)
     {
         return DURATION_IMMEDIATELY;
+    }
+    else
+    {
+        memcpy(heldChannels, channelData, sizeof(heldChannels));
+        hasHeldChannels = true;
     }
 
 	uint8_t outBuffer[SUMD_FRAME_16CH_LEN];

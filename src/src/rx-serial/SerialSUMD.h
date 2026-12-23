@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SerialIO.h"
+#include "common.h"
 #include "crc.h"
 
 class SerialSUMD final : public SerialIO {
@@ -12,6 +13,9 @@ public:
 
 private:
     Crc2Byte crc2Byte {};
-    bool linkSeen = false; // nothing is sent until the first link, as there is no position to hold
+    // The channels last sent while not failsafed. ChannelData can't be held in failsafe, as it is
+    // reset by a re-sync and still follows the sticks on a model or teamrace mismatch
+    uint32_t heldChannels[CRSF_NUM_CHANNELS] {};
+    bool hasHeldChannels = false;
     void processBytes(uint8_t *bytes, uint16_t size) override {};
 };

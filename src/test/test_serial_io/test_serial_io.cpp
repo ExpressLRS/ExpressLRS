@@ -272,6 +272,105 @@ static void test_teamrace_state_unchanged_during_incomplete_resync()
     TEST_ASSERT_TRUE(teamraceHasModelMatch);
 }
 
+// Checks a frame of each driver. Channel 1 is enough, the scenarios only move that one
+static void assertFrame(const SerialSUMD &, const std::vector<uint8_t> &frame, bool failsafed, uint32_t ch1)
+{
+    TEST_ASSERT_EQUAL_UINT32(SUMD_FRAME_16CH_LEN, frame.size());
+    TEST_ASSERT_EQUAL_HEX8(0x01, frame[1]); // not flagged while holding the last position
+    TEST_ASSERT_EQUAL_UINT16(CRSF_to_US(ch1) << 3, frame[3] << 8 | frame[4]);
+}
+
+static void assertFrame(const SerialSBUS &, const std::vector<uint8_t> &frame, bool failsafed, uint32_t ch1)
+{
+    TEST_ASSERT_EQUAL_UINT32(25, frame.size());
+    TEST_ASSERT_EQUAL_HEX8(failsafed ? SBUS_FLAG_FAILSAFE_ACTIVE : 0, frame[23]);
+    TEST_ASSERT_EQUAL_UINT16(ch1, frame[1] | (frame[2] & 0x07) << 8);
+}
+
+template <typename Driver>
+struct FailsafeTest
+{
+    MockSerialStream out;
+    MockSerialStream in;
+    Driver driver {out, in};
+
+    explicit FailsafeTest(eFailsafeMode mode)
+    {
+        setupConnectedDriver(&driver, PROTOCOL_SBUS); // the protocol only matters when it changes
+        fakeConfig.failsafeMode = mode;
+    }
+
+    void send()
+    {
+        out.output.clear();
+        if (connectionState == connected)
+        {
+            crsfRCFrameAvailable();
+        }
+        Serial0_device.timeout();
+    }
+
+    void expectSent(bool failsafed, uint32_t ch1)
+    {
+        send();
+        assertFrame(driver, out.output, failsafed, ch1);
+    }
+
+    void expectNothingSent()
+    {
+        send();
+        TEST_ASSERT_EQUAL_UINT32(0, out.output.size());
+    }
+};
+
+template <typename Driver>
+static void test_last_position_is_held()
+{
+    FailsafeTest<Driver> test(FAILSAFE_LAST_POSITION);
+    fakeConfig.teamracePosition = 4; // "Mid"
+    ChannelData[4] = CRSF_CHANNEL_VALUE_MID;
+    test.expectSent(false, TEST_CHANNEL_BASE);
+
+    // Another model is selected on the TX and its sticks move
+    connectionHasModelMatch = false;
+    ChannelData[0] = CRSF_CHANNEL_VALUE_2000;
+    test.expectSent(true, TEST_CHANNEL_BASE);
+    connectionHasModelMatch = true;
+    test.expectSent(false, CRSF_CHANNEL_VALUE_2000);
+
+    // Another teamrace position, which is confirmed by the second frame
+    ChannelData[4] = CRSF_CHANNEL_VALUE_1000;
+    ChannelData[0] = CRSF_CHANNEL_VALUE_1000;
+    for (unsigned i = 0; i < 3; i++)
+    {
+        test.expectSent(true, CRSF_CHANNEL_VALUE_2000);
+    }
+
+    // TentativeConnection() has reset ChannelData, but the lock timed out
+    connectionState = disconnected;
+    ChannelDataReset();
+    OtaResetChannelDataComplete();
+    Serial0_device.event();
+    test.expectSent(true, CRSF_CHANNEL_VALUE_2000);
+}
+
+template <typename Driver>
+static void test_nothing_is_sent_without_a_position_to_hold()
+{
+    FailsafeTest<Driver> test(FAILSAFE_LAST_POSITION);
+    connectionHasModelMatch = false;
+    test.expectNothingSent();
+}
+
+template <typename Driver>
+static void test_no_pulses_sends_nothing()
+{
+    FailsafeTest<Driver> test(FAILSAFE_NO_PULSES);
+    test.expectSent(false, TEST_CHANNEL_BASE);
+    connectionHasModelMatch = false;
+    test.expectNothingSent();
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -282,5 +381,11 @@ int main(int argc, char **argv)
     RUN_TEST(test_sbus_suppresses_stale_frame_missed_after_resync);
     RUN_TEST(test_sbus_failsafe_last_position_still_sends_when_disconnected);
     RUN_TEST(test_teamrace_state_unchanged_during_incomplete_resync);
+    RUN_TEST(test_last_position_is_held<SerialSUMD>);
+    RUN_TEST(test_nothing_is_sent_without_a_position_to_hold<SerialSUMD>);
+    RUN_TEST(test_no_pulses_sends_nothing<SerialSUMD>);
+    RUN_TEST(test_last_position_is_held<SerialSBUS>);
+    RUN_TEST(test_nothing_is_sent_without_a_position_to_hold<SerialSBUS>);
+    RUN_TEST(test_no_pulses_sends_nothing<SerialSBUS>);
     return UNITY_END();
 }
