@@ -233,6 +233,14 @@ bool ICACHE_RAM_ATTR LR2021Hal::WaitOnBusy(SX12XX_Radio_Number_t radioNumber, ui
         {
             return false;
         }
+#else
+        // Keep waiting to log how long the command really took, but don't hang if BUSY is stuck
+        const uint32_t now = micros();
+        if ((now - startTime) > 500000)
+        {
+            DBGLN("BUSY stuck %x", pCommand);
+            return false;
+        }
 #endif
     }
 }

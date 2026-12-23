@@ -511,8 +511,16 @@ void LR2021Driver::SetOutputPower(const int8_t power, const bool isSubGHz)
     }
 }
 
+// 7.3.1 SetPaConfig, the duty cycle the HF PA needs for this power
+static inline uint8_t ICACHE_RAM_ATTR HfPaDutyCycle(const uint8_t power)
+{
+    return power == LR2021_POWER_MAX_HF_PA ? 16 : 30;
+}
+
 void ICACHE_RAM_ATTR LR2021Driver::CommitOutputPower()
 {
+    bool hfPaConfigChanged = false;
+
     if (pwrPendingLF != PWRPENDING_NONE)
     {
         pwrCurrentLF = pwrPendingLF;
@@ -522,6 +530,7 @@ void ICACHE_RAM_ATTR LR2021Driver::CommitOutputPower()
 
     if (pwrPendingHF != PWRPENDING_NONE)
     {
+        hfPaConfigChanged = HfPaDutyCycle(pwrPendingHF) != HfPaDutyCycle(pwrCurrentHF);
         pwrCurrentHF = pwrPendingHF;
         pwrPendingHF = PWRPENDING_NONE;
         pwrForceUpdate = true;
@@ -529,6 +538,15 @@ void ICACHE_RAM_ATTR LR2021Driver::CommitOutputPower()
 
     if (pwrForceUpdate)
     {
+        // SetPaConfig must be called before SetTxParams
+        if (hfPaConfigChanged && !radio1isSubGHz)
+        {
+            SetPaConfig(false, SX12XX_Radio_1);
+        }
+        if (hfPaConfigChanged && GPIO_PIN_NSS_2 != UNDEF_PIN && !radio2isSubGHz)
+        {
+            SetPaConfig(false, SX12XX_Radio_2);
+        }
         WriteOutputPower(radio1isSubGHz ? pwrCurrentLF : pwrCurrentHF, SX12XX_Radio_1);
         if (GPIO_PIN_NSS_2 != UNDEF_PIN)
         {
@@ -568,7 +586,7 @@ void ICACHE_RAM_ATTR LR2021Driver::SetPaConfig(const bool isSubGHz, const SX12XX
         const uint8_t Pabuf[] {
             LR2021_RADIO_PA_SEL_HF,
             6 << 4 | 7, // PaDutyCycle | PaSlices (default when not using LF)
-            static_cast<uint8_t>(power == 24 ? 16 : 30),         // PaHFDutyCycle
+            HfPaDutyCycle(power), // PaHFDutyCycle
         };
         CHECK("LR2021_RADIO_SET_PA_CFG_OC", hal.WriteCommand(LR2021_RADIO_SET_PA_CFG_OC, Pabuf, 3, radioNumber));
     }
@@ -722,9 +740,17 @@ void ICACHE_RAM_ATTR LR2021Driver::TXnb(uint8_t *data, const bool sendGeminiBuff
     codec->encode(outBuffer, data, PayloadLength);
     if (sendGeminiBuffer)
     {
-        CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, PayloadLength, SX12XX_Radio_1));
-        codec->encode(outBuffer, dataGemini, PayloadLength);
-        CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, PayloadLength, SX12XX_Radio_2));
+        // Only write to a radio that is going to transmit (LBT may have ruled one out). The FIFO keeps
+        // unsent data, so that radio would stay one packet behind from then on.
+        if (radioNumber & SX12XX_Radio_1)
+        {
+            CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, PayloadLength, SX12XX_Radio_1));
+        }
+        if (radioNumber & SX12XX_Radio_2)
+        {
+            codec->encode(outBuffer, dataGemini, PayloadLength);
+            CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, PayloadLength, SX12XX_Radio_2));
+        }
     }
     else
     {
