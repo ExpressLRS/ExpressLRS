@@ -58,10 +58,8 @@ static devserial_ctx_t serialCtx[SERIAL_CTX_COUNT] = {
 #if defined(HAS_SERIAL3)
     {.io = &serial2Port.io, .port = &serial2Port},
 #endif
-#if defined(USE_USB_JOYSTICK)
-    rxUSBJoystickFrameAvailable();
 #endif
-}
+};
 
 void ICACHE_RAM_ATTR crsfRCFrameAvailable()
 {
@@ -69,6 +67,9 @@ void ICACHE_RAM_ATTR crsfRCFrameAvailable()
     {
         ctx.frameAvailable = true;
     }
+#if defined(USE_USB_JOYSTICK)
+    rxUSBJoystickFrameAvailable();
+#endif
 }
 
 void ICACHE_RAM_ATTR crsfRCFrameMissed()
