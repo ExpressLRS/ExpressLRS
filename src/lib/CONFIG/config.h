@@ -52,6 +52,14 @@ typedef enum {
     HT_AUX7_DN,
     HT_AUX8_UP,
     HT_AUX8_DN,
+    HT_AUX9_UP,
+    HT_AUX9_DN,
+    HT_AUX10_UP,
+    HT_AUX10_DN,
+    HT_AUX11_UP,
+    HT_AUX11_DN,
+    HT_AUX12_UP,
+    HT_AUX12_DN,
 } headTrackingEnable_t;
 
 typedef enum {

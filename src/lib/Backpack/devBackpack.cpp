@@ -320,8 +320,9 @@ static void BackpackPollAuxStates()
             case HT_ON:
                 enable = true; break;
             default:
-                // the setting can be set to any value via WiFi import, treat values beyond HT_AUX8_DN as off
-                if (config.GetPTREnableChannel() > HT_AUX8_DN)
+                // the setting can be set to any value via WiFi import, treat values beyond the last AUX as off
+                static_assert(HT_AUX12_DN / 2 + 3 == CRSF_NUM_CHANNELS - 1, "HT_AUXn must cover every AUX channel");
+                if (config.GetPTREnableChannel() > HT_AUX12_DN)
                 {
                     enable = false;
                     break;
