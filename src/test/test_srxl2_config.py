@@ -174,13 +174,20 @@ static void checkHttp() {
         if (reason == 2) { proposal["serial-protocol"] = 0; secondaryTx = 34; }
         if (reason == 3) { proposal["serial-protocol"] = 0; primaryTx = 14; }
         if (reason == 4) { proposal["serial-protocol"] = 0; config.channels[2].val.mode = som50Hz; }
-        if (reason == 5) { proposal["serial-protocol"] = 12; proposal["serial1-protocol"] = 0; }
+        if (reason == 5) { proposal["serial-protocol"] = 13; proposal["serial1-protocol"] = 0; }
         if (reason == 6) { proposal["serial1-protocol"] = 0; config.channels[0].val.mode = som50Hz; }
         if (reason == 7) { proposal["serial-protocol"] = 267; proposal["serial1-protocol"] = 0; }
         submit(proposal, 400);
         assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF);
       }
     }
+    reset();
+    proposal.clear(); proposal["serial-protocol"] = 12; proposal["serial1-protocol"] = 14;
+    submit(proposal, 400); assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF);
+    proposal["serial1-protocol"] = 0;
+    submit(proposal, 200); assert(config.primary == PROTOCOL_SRXL2_AIR);
+    proposal["serial-protocol"] = 0; proposal["serial1-protocol"] = 14;
+    submit(proposal, 200); assert(config.secondary == PROTOCOL_SERIAL1_SRXL2_AIR);
     reset(); firmwareOptions.is_airport = true;
     proposal.clear(); proposal["serial-protocol"] = 0; proposal["serial1-protocol"] = 13;
     submit(proposal, 200); // Current WebUI stores primary CRSF when selecting AirPort.
@@ -209,6 +216,12 @@ static void checkHttp() {
 }
 static void checkLua() {
     reset(); registerProtocols(); config.primary = PROTOCOL_SRXL2;
+    changePrimary(&luaSerialProtocol.common, 12);
+    assert(config.primary == PROTOCOL_SRXL2_AIR);
+    changePrimary(&luaSerialProtocol.common, 0);
+    changeSecondary(&luaSerial1Protocol.common, 14);
+    assert(config.secondary == PROTOCOL_SERIAL1_SRXL2_AIR);
+    reset(); config.primary = PROTOCOL_SRXL2;
     changeSecondary(&luaSerial1Protocol.common, 13);
     assertUnchanged(PROTOCOL_SRXL2, PROTOCOL_SERIAL1_OFF);
     assert(luaSerial1Protocol.value == 0); // CRSF writes call the callback without replacing the parameter value.
@@ -249,9 +262,9 @@ static void checkVisibility() {
     assert(document["config"]["serial1-protocol"].is<uint8_t>());
     assert(document["settings"]["has_serial1_pins"] == true); // Fixed TX-only, no primary capability gate.
     std::string options(luaSerial1Protocol.options);
-    assert(std::count(options.begin(), options.end(), ';') == 13);
-    assert(options.substr(options.rfind(';') + 1) == "SRXL2");
-    std::puts("Capability: TX-only secondary export and Lua Smart at ID 13 passed");
+    assert(std::count(options.begin(), options.end(), ';') == 14);
+    assert(options.substr(options.rfind(';') + 1) == "SRXL2 Air");
+    std::puts("Capability: TX-only secondary export and Lua SRXL2 Air at ID 14 passed");
 }
 int main(int argc, char **argv) {
     const int suite = argc > 1 ? std::atoi(argv[1]) : 0;

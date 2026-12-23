@@ -53,6 +53,10 @@ class SerialPanel extends LitElement {
                         <label>Serial 2 Protocol</label>
                     </div>
                     ` : ''}
+                    ${[11, 12].includes(this.serial1Protocol) || [13, 14].includes(this.serial2Protocol) ? html`
+                    <p>CH3 throttle stop and failsafe use center for SRXL2 and minimum for SRXL2 Air.
+                        Disconnect the motor before changing modes.</p>
+                    ` : ''}
                     ${this._displayBaudRate() ? html`
                     <div class="mui-textfield">
                         <input size='7' type='number'
@@ -191,7 +195,7 @@ class SerialPanel extends LitElement {
 
     _saveSerial(e) {
         e.preventDefault()
-        if (!this.isAirport && this.serial1Protocol === 11 && this.serial2Protocol === 13) {
+        if (!this.isAirport && [11, 12].includes(this.serial1Protocol) && [13, 14].includes(this.serial2Protocol)) {
             showAlert('error', 'Serial Protocol', 'Use SRXL2 on only one serial port.')
             return
         }

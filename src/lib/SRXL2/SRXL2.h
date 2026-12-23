@@ -17,7 +17,7 @@ uint16_t encodeThrottle(uint16_t value);
 class Link
 {
 public:
-    void reset(uint32_t uid, uint32_t nowUs, bool startupAckOnly = false, bool supports400k = false);
+    void reset(uint32_t uid, uint32_t nowUs, bool startupAckOnly = false, bool supports400k = false, bool aircraft = false);
     void setControlPermission(bool permitted);
     void setThrottle(uint16_t crsfValue, uint32_t nowUs);
     void missedFrame();
@@ -39,6 +39,8 @@ private:
     Phase phase = Discover;
     uint32_t uid = 0, started = 0, lastHello = 0, lastBus = 0, lastByte = 0;
     uint32_t lastControl = 0, lastRequest = 0, lastReply = 0, lastSample = 0, txEnded = 0;
+    bool aircraft = false;
+    uint16_t stopThrottle() const { return aircraft ? 0x2AA0 : 0x8000; }
     uint16_t throttle = 0x8000;
     bool permitted = false, released = false, hasSample = false;
     bool txBusy = false, requestReply = false, waitingReply = false, helloPending = false;

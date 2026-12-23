@@ -208,7 +208,7 @@ def check():
     protocols = '\n'.join(re.findall(r'enum (?:eSerial(?:1)?Protocol|eServoOutputMode)\s*:\s*uint8_t\s*\{.*?\};', common, re.S))
     secondary = re.search(r'enum eSerial1Protocol\s*:\s*uint8_t\s*\{(.*?)\};', common, re.S)
     names = re.findall(r'PROTOCOL_SERIAL1_\w+', secondary[1])
-    assert len(names) == 14 and names[12:] == ['PROTOCOL_SERIAL1_SCORPION_TLM', 'PROTOCOL_SERIAL1_SRXL2'], 'Append secondary Smart at ID 13 without renumbering legacy IDs'
+    assert names[12:] == ['PROTOCOL_SERIAL1_SCORPION_TLM', 'PROTOCOL_SERIAL1_SRXL2', 'PROTOCOL_SERIAL1_SRXL2_AIR']
     support = (ROOT / "src/include/SRXL2Config.h").read_text()
     support = support.replace("#pragma once", "").replace('#include "common.h"', "")
     support = support.replace('#include "soc/soc_caps.h"', '')
@@ -256,12 +256,17 @@ int main() {
     assert(isValidSerialProtocolPair(11, 0));
 #if defined(PLATFORM_ESP32)
     assert(isValidSerialProtocolPair(0, 13));
+    assert(isValidSerialProtocolPair(0, 14));
+    assert(!isValidSerialProtocolPair(11, 14));
+    assert(!isValidSerialProtocolPair(12, 13));
+    assert(!isValidSerialProtocolPair(12, 14));
 #else
     assert(!isValidSerialProtocolPair(0, 13));
 #endif
     assert(!isValidSerialProtocolPair(11, 13));
-    assert(!isValidSerialProtocolPair(12, 0));
-    assert(!isValidSerialProtocolPair(0, 14));
+    assert(isValidSerialProtocolPair(12, 0));
+    assert(!isValidSerialProtocolPair(13, 0));
+    assert(!isValidSerialProtocolPair(0, 15));
     assert(isValidSerialProtocolPair(0, 0));
     assert(isSRXL2Selected(0, 11, 0, false));
     assert(!isSRXL2Selected(0, 11, 0, true));
@@ -300,6 +305,7 @@ int main() {
     assert(!isValidSRXL2Config(11, 0, false, modeAt));
     txPin = 1;
     assert(isValidSRXL2Config(11, 0, false, modeAt) == bool(EXPECTED_SUPPORT));
+    assert(isValidSRXL2Config(12, 0, false, modeAt) == bool(EXPECTED_SUPPORT));
     pwmModes[0] = som50Hz;
     assert(!isValidSRXL2Config(11, 0, true, modeAt)); // Validate even when AirPort masks it.
 #if defined(PLATFORM_ESP32)
@@ -307,6 +313,7 @@ int main() {
     pwmModes[1] = som50Hz;
     pwmModes[2] = somSerial1TX;
     assert(isValidSRXL2Config(0, 13, false, modeAt) == bool(EXPECTED_SUPPORT));
+    assert(isValidSRXL2Config(0, 14, false, modeAt) == bool(EXPECTED_SUPPORT));
     assert(isValidSRXL2Config(0, 13, true, modeAt) == bool(EXPECTED_SUPPORT));
     assert(!isValidSRXL2Config(11, 13, true, modeAt));
     // Fixed fields win independently over the stock last-matching-PWM fallback.

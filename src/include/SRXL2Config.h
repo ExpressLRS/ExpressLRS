@@ -8,9 +8,9 @@
 
 inline bool isSRXL2Selected(uint8_t port, uint8_t primaryProtocol, uint8_t secondaryProtocol, bool isAirport)
 {
-    if (port == 0) return primaryProtocol == PROTOCOL_SRXL2 && !isAirport;
+    if (port == 0) return !isAirport && (primaryProtocol == PROTOCOL_SRXL2 || primaryProtocol == PROTOCOL_SRXL2_AIR);
 #if defined(PLATFORM_ESP32) || defined(SRXL2_ADAPTER_TEST)
-    if (port == 1) return secondaryProtocol == PROTOCOL_SERIAL1_SRXL2;
+    if (port == 1) return secondaryProtocol == PROTOCOL_SERIAL1_SRXL2 || secondaryProtocol == PROTOCOL_SERIAL1_SRXL2_AIR;
 #endif
     return false;
 }
@@ -110,10 +110,10 @@ inline bool supportsSRXL2()
 inline bool isValidSerialProtocolPair(uint8_t primary, uint8_t secondary)
 {
 #if defined(PLATFORM_ESP32)
-    return primary <= PROTOCOL_SRXL2 && secondary <= PROTOCOL_SERIAL1_SRXL2 &&
-        !(primary == PROTOCOL_SRXL2 && secondary == PROTOCOL_SERIAL1_SRXL2);
+    return primary <= PROTOCOL_SRXL2_AIR && secondary <= PROTOCOL_SERIAL1_SRXL2_AIR &&
+        !(isSRXL2Selected(0, primary, secondary, false) && isSRXL2Selected(1, primary, secondary, false));
 #else
-    return primary <= PROTOCOL_SRXL2 && secondary == 0;
+    return primary <= PROTOCOL_SRXL2_AIR && secondary == 0;
 #endif
 }
 
@@ -137,7 +137,7 @@ inline bool isValidSRXL2Pin(uint8_t port, uint8_t primary, uint8_t secondary, bo
         resolveSerial1Pins(rx, tx, modeAt);
         requiredMode = somSerial1TX;
     }
-    else if (secondary != PROTOCOL_SERIAL1_OFF && secondary != PROTOCOL_SERIAL1_SRXL2)
+    else if (secondary != PROTOCOL_SERIAL1_OFF && !isSRXL2Selected(1, primary, secondary, isAirport))
     {
         // Primary Smart wins at boot over a malformed stored both-Smart pair.
         resolveSerial1Pins(otherRx, otherTx, modeAt);
@@ -160,9 +160,9 @@ template<typename ModeAt>
 inline bool isValidSRXL2Config(uint8_t primary, uint8_t secondary, bool isAirport, ModeAt modeAt)
 {
     if (!isValidSerialProtocolPair(primary, secondary)) return false;
-    if (primary == PROTOCOL_SRXL2 && !isValidSRXL2Pin(0, primary, secondary, isAirport, modeAt)) return false;
+    if (isSRXL2Selected(0, primary, secondary, false) && !isValidSRXL2Pin(0, primary, secondary, isAirport, modeAt)) return false;
 #if defined(PLATFORM_ESP32)
-    if (secondary == PROTOCOL_SERIAL1_SRXL2 && !isValidSRXL2Pin(1, primary, secondary, isAirport, modeAt)) return false;
+    if (isSRXL2Selected(1, primary, secondary, false) && !isValidSRXL2Pin(1, primary, secondary, isAirport, modeAt)) return false;
 #endif
     return true;
 }

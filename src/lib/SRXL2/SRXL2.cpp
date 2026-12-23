@@ -44,9 +44,11 @@ static void finish(Packet &p)
     p.bytes[p.length - 1] = crc;
 }
 
-void Link::reset(uint32_t deviceUid, uint32_t now, bool acknowledgeOnly, bool supports400k)
+void Link::reset(uint32_t deviceUid, uint32_t now, bool acknowledgeOnly, bool supports400k, bool aircraftMode)
 {
     *this = Link();
+    aircraft = aircraftMode;
+    throttle = stopThrottle();
     uid = deviceUid;
     startupAckOnly = acknowledgeOnly;
     localMask = commonMask = supports400k ? 1 : 0;
@@ -95,7 +97,7 @@ void Link::restart(uint32_t now)
     phase = Recover;
     released = hasSample = waitingReply = cellCountKnown = resetTransportPending = monitorReplies = false;
     data = {};
-    throttle = 0x8000;
+    throttle = stopThrottle();
     fadePending = false;
     urgentControl = false;
     controlPending = false;
@@ -108,7 +110,7 @@ void Link::setControlPermission(bool allowed)
 {
     if (permitted && !allowed) { controlPending = urgentControl = true; fadePending = false; }
     permitted = allowed;
-    if (!allowed) { released = hasSample = monitorReplies = false; throttle = 0x8000; }
+    if (!allowed) { released = hasSample = monitorReplies = false; throttle = stopThrottle(); }
 }
 
 void Link::setThrottle(uint16_t value, uint32_t now)
@@ -124,12 +126,13 @@ void Link::setThrottle(uint16_t value, uint32_t now)
     hasSample = true;
     controlPending = true;
     fadePending = false;
-    if (!released && value >= 976 && value <= 1008)
+    // Accept both the standard CRSF low endpoint (988 us) and a 1000 us throttle cut.
+    if (aircraft ? value <= 191 : (!released && value >= 976 && value <= 1008))
     {
         released = true;
-        throttle = 0x8000;
+        throttle = stopThrottle();
     }
-    else throttle = released ? encodeThrottle(value) : 0x8000;
+    else throttle = released ? encodeThrottle(value) : stopThrottle();
 }
 
 bool Link::connected() const { return phase == Active && requestedBaud == appliedBaud; }
@@ -148,7 +151,7 @@ void Link::poll(uint32_t now)
     if (sampleExpired || peerExpired)
     {
         released = hasSample = false;
-        throttle = 0x8000;
+        throttle = stopThrottle();
         controlPending = urgentControl = true;
         fadePending = false;
     }
@@ -205,9 +208,9 @@ bool Link::nextPacket(uint32_t now, Packet &p)
     {
         const bool failsafe = !permitted || !hasSample;
         const bool safe = failsafe || !released;
-        const bool urgentNeutral = urgentControl && (safe || throttle == 0x8000);
+        const bool urgentStop = urgentControl && (safe || throttle == stopThrottle());
         const uint32_t interval = controlPending || failsafe ? CONTROL_US : FADE_US;
-        if (!urgentNeutral && uint32_t(now - lastControl) < interval) return false;
+        if (!urgentStop && uint32_t(now - lastControl) < interval) return false;
         const bool fade = !safe && (fadePending || !controlPending);
         controlPending = fadePending = urgentControl = false;
         requestReply = !failsafe && (!monitorReplies || uint32_t(now - lastRequest) >= REQUEST_US);
@@ -222,7 +225,7 @@ bool Link::nextPacket(uint32_t now, Packet &p)
         std::memcpy(p.bytes, header, sizeof(header));
         if (!fade)
         {
-            const uint16_t channel = safe ? 0x8000 : throttle;
+            const uint16_t channel = safe ? stopThrottle() : throttle;
             p.bytes[12] = channel;
             p.bytes[13] = channel >> 8;
         }

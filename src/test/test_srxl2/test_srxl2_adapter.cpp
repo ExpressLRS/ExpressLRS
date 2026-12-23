@@ -420,6 +420,67 @@ static void assert_neutral(const std::string &out, uint8_t command = 1)
     TEST_ASSERT_EQUAL(0x80, uint8_t(out[out.size() - 3]));
 }
 
+void test_aircraft_requires_fresh_low_ch3_on_both_ports()
+{
+    for (uint8_t port : {0, 1})
+    {
+        nowUs = 0;
+        config.primary = port ? PROTOCOL_CRSF : PROTOCOL_SRXL2_AIR;
+        config.secondary = port ? PROTOCOL_SERIAL1_SRXL2_AIR : PROTOCOL_SERIAL1_OFF;
+        std::string in, out;
+        BinaryStringStream rx(in), tx(out);
+        SerialSRXL2 driver(&tx, &rx, port ? 14 : 1, port);
+        establish(driver, in, out); // Supplies center CH3, which must not release aircraft throttle.
+        TEST_ASSERT_EQUAL_HEX8(0xA0, uint8_t(out[14 + 12]));
+        TEST_ASSERT_EQUAL_HEX8(0x2A, uint8_t(out[14 + 13]));
+        auto check = [&](uint32_t time, uint16_t ch3, uint16_t expected, bool failsafe = false) {
+            nowUs = time;
+            ChannelData[2] = ch3;
+            driver.sendRCFrame(true, false, ChannelData);
+            const auto before = out.size();
+            send(driver, time);
+            TEST_ASSERT_EQUAL(before + 16, out.size());
+            TEST_ASSERT_EQUAL(failsafe, uint8_t(out[before + 3]));
+            TEST_ASSERT_EQUAL_HEX16(expected, uint8_t(out[before + 12]) | uint8_t(out[before + 13]) << 8);
+            send(driver, time + 1400);
+            input(driver, in, esc, sizeof(esc), time + 1600);
+        };
+        check(63000, 1811, 0x2AA0);
+        check(83000, 192, 0x2AA0);
+        check(103000, 992, 0x2AA0);
+        check(123000, 191, 0x2AA0);
+        check(143000, 992, 0x8000);
+        check(163000, 1811, 0xD554);
+        check(183000, CRSF_CHANNEL_VALUE_UNSET, 0x2AA0, true);
+        check(203000, 1811, 0x2AA0);
+        check(223000, 172, 0x2AA0);
+        check(243000, 1811, 0xD554);
+        SerialSRXL2::onRFReset();
+        check(263000, 172, 0x2AA0, true); // Discard the pending callback after RF reset.
+        check(283000, 1811, 0x2AA0);
+        check(303000, 172, 0x2AA0);
+        check(323000, 1811, 0xD554);
+        check(423000, 1811, 0x2AA0); // Sample expired before the next poll.
+        check(443000, 172, 0x2AA0);
+        check(463000, 1811, 0xD554);
+        input(driver, in, hello, sizeof(hello), 470000);
+        send(driver, 470200);
+        send(driver, 471600);
+        check(492000, 1811, 0x2AA0);
+        check(512000, 172, 0x2AA0);
+        check(532000, 1811, 0xD554);
+        send(driver, 632000); // No more RF frames arrive.
+        TEST_ASSERT_EQUAL_HEX8(1, uint8_t(out[out.size() - 13]));
+        TEST_ASSERT_EQUAL_HEX8(0xA0, uint8_t(out[out.size() - 4]));
+        TEST_ASSERT_EQUAL_HEX8(0x2A, uint8_t(out[out.size() - 3]));
+        send(driver, 633400);
+        check(652000, 1811, 0x2AA0);
+        check(672000, 191, 0x2AA0);
+        check(692000, 1811, 0xD554);
+        check(712000, 191, 0x2AA0); // Throttle cut after release.
+    }
+}
+
 void test_adapter_ch3_and_all_inhibition_paths()
 {
     for (unsigned reason = 0; reason < 5; ++reason)
@@ -1713,6 +1774,7 @@ void run_adapter_tests()
     RUN_TEST(test_early_startup_acknowledges_buffered_announcements_after_hardware_idle);
     RUN_TEST(test_early_startup_recovers_after_unsuitable_input_before_an_announcement);
     RUN_TEST(test_normal_driver_finishes_acknowledged_startup_without_an_addressed_reply);
+    RUN_TEST(test_aircraft_requires_fresh_low_ch3_on_both_ports);
     RUN_TEST(test_adapter_ch3_and_all_inhibition_paths);
     RUN_TEST(test_adapter_missing_frames_do_not_refresh_cached_throttle);
     RUN_TEST(test_adapter_missed_flag_sends_fade_until_sample_expires);

@@ -291,7 +291,9 @@ SerialSRXL2::SerialSRXL2(Stream *output, Stream *input, int8_t txPin, uint8_t se
         srxl2Owner = nullptr;
         return;
     }
-    link.reset(uid, micros(), false, true);
+    const bool aircraft = port == 0 ? config.GetSerialProtocol() == PROTOCOL_SRXL2_AIR
+                                    : config.GetSerial1Protocol() == PROTOCOL_SERIAL1_SRXL2_AIR;
+    link.reset(uid, micros(), false, true, aircraft);
 #if defined(SRXL2_EARLY_STARTUP_PIN)
     if (txReady && port == startupState.port && pin == startupState.pin && startupState.ackEndUs && !startupState.handedOff)
     {

@@ -1614,6 +1614,7 @@ static void setupSerial1()
             serial1IO = new SerialScorpion_TLM(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
             break;
         case PROTOCOL_SERIAL1_SRXL2:
+        case PROTOCOL_SERIAL1_SRXL2_AIR:
             if (!isSRXL2Selected(0, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport) &&
                 isValidSRXL2Pin(1, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport,
                     [](uint8_t ch) { return config.GetPwmChannel(ch)->val.mode; }))
@@ -1650,7 +1651,7 @@ void reconfigureSerial()
 #if defined(PLATFORM_ESP32)
     const auto secondary = config.GetSerial1Protocol();
     // The primary reconfigures first, so release an outgoing Serial2 SRXL2 driver before moving it.
-    if (secondary != PROTOCOL_SERIAL1_SRXL2 && SerialSRXL2::ownsPort(1) &&
+    if (!isSRXL2Selected(1, 0, secondary, false) && SerialSRXL2::ownsPort(1) &&
         isSRXL2Selected(0, config.GetSerialProtocol(), secondary, firmwareOptions.is_airport))
         serial1Shutdown();
 #endif

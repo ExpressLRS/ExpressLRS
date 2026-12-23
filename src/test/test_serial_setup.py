@@ -36,6 +36,7 @@ int8_t primaryRx = 3, primaryTx = 1, secondaryRx = -1, secondaryTx = 14;
 int16_t pwmPins[] = {1, 3, 14, 15};
 unsigned pinCount = 0;
 bool noSerialPins = false;
+bool pwmSerialDefined = false;
 #define GPIO_PIN_RCSIGNAL_RX primaryRx
 #define GPIO_PIN_RCSIGNAL_TX primaryTx
 #define GPIO_PIN_SERIAL1_RX secondaryRx
@@ -114,6 +115,13 @@ static void clear() {
     Serial = Uart(); Serial1 = Uart(); Serial1.port = 1;
 }
 int main() {
+    config.primary = PROTOCOL_SRXL2_AIR;
+    setupSerial(); setupSerial1();
+    assert(SerialSRXL2::ownsPort(0));
+    config.primary = PROTOCOL_CRSF; config.secondary = PROTOCOL_SERIAL1_SRXL2_AIR;
+    reconfigureSerial(); reconfigureSerial1();
+    assert(SerialSRXL2::ownsPort(1));
+    clear();
     config.secondary = PROTOCOL_SERIAL1_SRXL2;
     setupSerial(); setupSerial1();
     auto smart = dynamic_cast<SerialSRXL2 *>(serial1IO);
@@ -218,7 +226,7 @@ int main() {
     cpp.write_text(boundary + enums + support + config
                    + function(stock, 'setupSerial1').replace('setupSerial1()', 'setupUpstreamSerial1()')
                    + ''.join(function(source, name) for name in (
-                       'setupSerial', 'setupSerial1', 'serialShutdown', 'serial1Shutdown',
+                       'updatePwmSerialDefined', 'setupSerial', 'setupSerial1', 'serialShutdown', 'serial1Shutdown',
                        'reconfigureSerial', 'reconfigureSerial1')) + probe)
     subprocess.run([compiler, '-std=c++11', str(cpp), '-o', str(executable)], env=environment, check=True)
     subprocess.run([str(executable)], env=environment, check=True)
@@ -229,8 +237,11 @@ def check_teamrace(compiler, environment, directory):
     mock_config = directory / "teamrace-config.h"
     mock_config.write_text("""#pragma once
 #include <cstdint>
+#define GPIO_PIN_PWM_OUTPUTS_COUNT 1
 struct Config {
     uint8_t position = 1, channel = 10;
+    struct { struct { uint8_t mode = 0; } val; } pwm;
+    const auto *GetPwmChannel(uint8_t) const { return &pwm; }
     uint8_t GetSerialProtocol() const { return 0; }
     uint8_t GetTeamracePosition() const { return position; }
     uint8_t GetTeamraceChannel() const { return channel; }
@@ -336,6 +347,7 @@ MOCK_DRIVER(SerialGPS)
 MOCK_DRIVER(SerialHoTT_TLM)
 MOCK_DRIVER(SerialCRSF)
 #define GPIO_PIN_RCSIGNAL_TX 1
+void updatePwmSerialDefined() {} // This probe has a fixed primary TX pin.
 #define UNDEF_PIN -1
 #define U0TXD_GPIO_NUM 1
 Stream output, input;
@@ -374,7 +386,7 @@ int main() {
             firmwareOptions.is_airport = airport;
             serialBaud = 420000;
             setupSerial();
-            if (protocol == PROTOCOL_SRXL2 && !airport)
+            if ((protocol == PROTOCOL_SRXL2 || protocol == PROTOCOL_SRXL2_AIR) && !airport)
                 assert(dynamic_cast<SerialNOOP *>(serialIO)); // this probe models unsupported hardware
             else
             {
@@ -387,7 +399,7 @@ int main() {
         }
     }
   }
-    std::puts("Serial factory: 62 existing-mode cases match upstream; 2 SRXL2-only cases pass");
+    std::puts("Serial factory: 60 existing-mode cases match upstream; 4 SRXL2-only cases pass");
 }
 """
     tool_dir = ROOT / "src/.pio/tools/mingw64/bin"

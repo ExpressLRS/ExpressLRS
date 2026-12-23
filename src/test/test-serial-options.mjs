@@ -14,11 +14,13 @@ for (const [value, label] of legacy.entries()) {
     assert.equal(options[value].values[2], label)
 }
 assert.deepEqual(options[10].values, ['10', false, 'Scorpion Telemetry'])
-assert.deepEqual(options[12].values, ['12', false, 'AirPort'])
-assert.equal(SERIAL_OPTIONS1.length - 1, 12)
+assert.deepEqual(options[12].values, ['12', false, 'SRXL2 Air'])
+assert.deepEqual(options[13].values, ['13', false, 'AirPort'])
+assert.equal(SERIAL_OPTIONS1.length - 1, 13)
 assert.equal(SERIAL_OPTIONS2[12], 'Scorpion Telemetry')
 assert.equal(SERIAL_OPTIONS2[13], 'SRXL2')
 assert.deepEqual(_renderOptions(SERIAL_OPTIONS2, 13)[13].values, ['13', true, 'SRXL2'])
+assert.deepEqual(_renderOptions(SERIAL_OPTIONS2, 14)[14].values, ['14', true, 'SRXL2 Air'])
 const source = readFileSync(new URL('../html/src/pages/serial-panel.js', import.meta.url), 'utf8')
 const ast = parseSync(source, {configFile: false, babelrc: false, parserOpts: {plugins: ['decorators', 'decoratorAutoAccessors']}})
 const panel = ast.program.body.find(node => node.type === 'ClassDeclaration')
@@ -37,12 +39,21 @@ run('_saveSerial', state)
 assert.equal(saved.config['serial-protocol'], 0)
 assert.equal(saved.config['serial1-protocol'], 13)
 saved = undefined
-state.serial1Protocol = 11
+for (const primary of [11, 12]) {
+    for (const secondary of [13, 14]) {
+        state.serial1Protocol = primary
+        state.serial2Protocol = secondary
+        run('_saveSerial', state)
+        assert.equal(saved, undefined, 'Only one SRXL2 port may own the bus')
+    }
+}
+assert.equal(alerts, 4)
+state.serial2Protocol = 0
 run('_saveSerial', state)
-assert.equal(saved, undefined, 'Both-Smart selection must be rejected before either HTTP request')
-assert.equal(alerts, 1)
+assert.equal(saved.config['serial-protocol'], 12)
 state.isAirport = true
-state.serial1Protocol = 12
+state.serial1Protocol = 13
+state.serial2Protocol = 13
 run('_saveSerial', state)
 assert.equal(saved.config['serial-protocol'], 0)
 assert.equal(saved.config['serial1-protocol'], 13)
