@@ -111,6 +111,7 @@ private:
 static USBJoystickHID *joystick = nullptr;
 static volatile bool framePending = false;
 static USBJoystick::layout_t layout {};
+static uint32_t lastChannels[USBJoystick::CHANNEL_COUNT] {};
 static uint8_t lastReport[USBJoystick::MAX_REPORT_LENGTH] {};
 static bool hasLastReport = false;
 static bool reportPending = false;
@@ -176,8 +177,11 @@ static int timeout()
     }
     interrupts();
 
-    if (updateReport && USBJoystick::mapChannels(channels, layout, lastReport, layout.reportLength))
+    if (updateReport && (!hasLastReport ||
+        USBJoystick::channelsChanged(channels, lastChannels, layout)) &&
+        USBJoystick::mapChannels(channels, layout, lastReport, layout.reportLength))
     {
+        memcpy(lastChannels, channels, sizeof(lastChannels));
         hasLastReport = true;
         reportPending = true;
     }

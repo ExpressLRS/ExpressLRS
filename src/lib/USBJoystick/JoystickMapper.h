@@ -14,6 +14,7 @@ constexpr uint8_t MAX_REPORT_LENGTH = AXIS_COUNT * 2 + (MAX_BUTTON_COUNT + 7) / 
 constexpr uint8_t NO_CHANNEL = 0xff;
 constexpr int16_t AXIS_MIN = -32768;
 constexpr int16_t AXIS_MAX = 32767;
+constexpr uint32_t DEFAULT_REPORT_CHANGE_THRESHOLD = 2;
 
 typedef struct
 {
@@ -29,6 +30,10 @@ typedef struct
 int16_t mapAxis(uint32_t value);
 bool buildLayout(const uint16_t mappings[CHANNEL_COUNT], layout_t &layout);
 bool validateMappings(const uint16_t mappings[CHANNEL_COUNT]);
+// Suppresses HID reports caused by small noisy channel movements.
+bool channelsChanged(const uint32_t channels[CHANNEL_COUNT],
+                     const uint32_t previous[CHANNEL_COUNT], const layout_t &layout,
+                     uint32_t threshold = DEFAULT_REPORT_CHANGE_THRESHOLD);
 bool mapChannels(const uint32_t channels[CHANNEL_COUNT], const layout_t &layout,
                  uint8_t *report, size_t reportLength);
 }

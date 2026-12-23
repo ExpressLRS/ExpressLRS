@@ -104,6 +104,37 @@ bool validateMappings(const uint16_t mappings[CHANNEL_COUNT])
     return buildLayout(mappings, layout);
 }
 
+bool channelsChanged(const uint32_t channels[CHANNEL_COUNT],
+                     const uint32_t previous[CHANNEL_COUNT], const layout_t &layout,
+                     uint32_t threshold)
+{
+    for (uint8_t channel = 0; channel < CHANNEL_COUNT; channel++)
+    {
+        const bool mapped = layout.buttonBase[channel] != NO_CHANNEL;
+        bool axisMapped = false;
+        for (uint8_t axis = 0; axis < AXIS_COUNT; axis++)
+        {
+            axisMapped |= layout.axisChannel[axis] == channel;
+        }
+        if (!mapped && !axisMapped)
+        {
+            continue;
+        }
+
+        const uint32_t currentValue = channels[channel];
+        const uint32_t previousValue = previous[channel];
+        const uint32_t difference = currentValue > previousValue
+            ? currentValue - previousValue
+            : previousValue - currentValue;
+        if (currentValue == CRSF_CHANNEL_VALUE_UNSET || previousValue == CRSF_CHANNEL_VALUE_UNSET ||
+            difference > threshold)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool mapChannels(const uint32_t channels[CHANNEL_COUNT], const layout_t &layout,
                  uint8_t *report, size_t reportLength)
 {

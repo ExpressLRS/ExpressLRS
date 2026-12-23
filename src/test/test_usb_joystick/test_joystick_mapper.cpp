@@ -192,6 +192,33 @@ static void test_unset_mapped_channel_preserves_existing_report()
     TEST_ASSERT_EQUAL_UINT8(0x12, report[1]);
 }
 
+static void test_report_change_threshold_filters_mapped_channels_only()
+{
+    uint16_t mappings[USBJoystick::CHANNEL_COUNT] {};
+    mappings[0] = axisMapping(0);
+    mappings[8] = buttonMapping(1);
+    USBJoystick::layout_t layout {};
+    TEST_ASSERT_TRUE(USBJoystick::buildLayout(mappings, layout));
+
+    uint32_t previous[USBJoystick::CHANNEL_COUNT];
+    uint32_t channels[USBJoystick::CHANNEL_COUNT];
+    setChannels(previous);
+    setChannels(channels);
+
+    channels[5] += 100;
+    TEST_ASSERT_FALSE(USBJoystick::channelsChanged(channels, previous, layout));
+
+    channels[0] += 2;
+    TEST_ASSERT_FALSE(USBJoystick::channelsChanged(channels, previous, layout));
+    channels[0]++;
+    TEST_ASSERT_TRUE(USBJoystick::channelsChanged(channels, previous, layout));
+    TEST_ASSERT_FALSE(USBJoystick::channelsChanged(channels, previous, layout, 3));
+
+    channels[0] = previous[0];
+    channels[8] += 3;
+    TEST_ASSERT_TRUE(USBJoystick::channelsChanged(channels, previous, layout));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -204,5 +231,6 @@ int main()
     RUN_TEST(test_one_position_button_uses_high_threshold);
     RUN_TEST(test_position_boundaries_select_exactly_one_button);
     RUN_TEST(test_unset_mapped_channel_preserves_existing_report);
+    RUN_TEST(test_report_change_threshold_filters_mapped_channels_only);
     return UNITY_END();
 }
