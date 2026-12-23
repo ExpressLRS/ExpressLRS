@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SerialIO.h"
+#include "common.h"
 
 class SerialSBUS final : public SerialIO {
 public:
@@ -14,4 +15,8 @@ private:
     void processBytes(uint8_t *bytes, uint16_t size) override {};
 
     const bool djiRsPro;
+    // The channels last sent while not failsafed. ChannelData can't be held in failsafe, as it is
+    // reset by a re-sync and still follows the sticks on a model or teamrace mismatch
+    uint32_t heldChannels[CRSF_NUM_CHANNELS] {};
+    bool hasHeldChannels = false;
 };

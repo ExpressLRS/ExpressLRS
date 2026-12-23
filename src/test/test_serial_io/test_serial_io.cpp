@@ -280,6 +280,13 @@ static void assertFrame(const SerialSUMD &, const std::vector<uint8_t> &frame, b
     TEST_ASSERT_EQUAL_UINT16(CRSF_to_US(ch1) << 3, frame[3] << 8 | frame[4]);
 }
 
+static void assertFrame(const SerialSBUS &, const std::vector<uint8_t> &frame, bool failsafed, uint32_t ch1)
+{
+    TEST_ASSERT_EQUAL_UINT32(25, frame.size());
+    TEST_ASSERT_EQUAL_HEX8(failsafed ? SBUS_FLAG_FAILSAFE_ACTIVE : 0, frame[23]);
+    TEST_ASSERT_EQUAL_UINT16(ch1, frame[1] | (frame[2] & 0x07) << 8);
+}
+
 template <typename Driver>
 struct FailsafeTest
 {
@@ -377,5 +384,8 @@ int main(int argc, char **argv)
     RUN_TEST(test_last_position_is_held<SerialSUMD>);
     RUN_TEST(test_nothing_is_sent_without_a_position_to_hold<SerialSUMD>);
     RUN_TEST(test_no_pulses_sends_nothing<SerialSUMD>);
+    RUN_TEST(test_last_position_is_held<SerialSBUS>);
+    RUN_TEST(test_nothing_is_sent_without_a_position_to_hold<SerialSBUS>);
+    RUN_TEST(test_no_pulses_sends_nothing<SerialSBUS>);
     return UNITY_END();
 }
