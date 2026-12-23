@@ -69,6 +69,9 @@ export class App extends LitElement {
                                 <li><a id="menu-connections" href="#connections"><span class="mui--align-middle icon--symbols icon--symbols--connections"></span>Connections</a></li>
                             ` : ''}
                             <li><a id="menu-serial" href="#serial"><span class="mui--align-middle icon--symbols icon--symbols--serial"></span>Serial</a></li>
+                            ${elrsState.settings?.has_usb_joystick ? html`
+                                <li><a id="menu-joystick" href="#joystick"><span class="mui--align-middle icon--symbols icon--symbols--joystick"></span>USB Joystick</a></li>
+                            ` : ''}
                             ${elrsState.settings?.has_gps ? html`
                                 <li><a id="menu-gps" href="#gps"><span class="mui--align-middle icon--symbols icon--symbols--gps"></span>GPS</a></li>
                             ` : ''}
@@ -236,6 +239,8 @@ export class App extends LitElement {
                 return elrsState.config.pwm !== undefined ? html`<connections-panel></connections-panel>` : null
             case 'serial':
                 return html`<serial-panel></serial-panel>`
+            case 'joystick':
+                return elrsState.settings?.has_usb_joystick ? html`<usb-joystick-panel></usb-joystick-panel>` : null
             case 'gps':
                 return elrsState.settings?.has_gps ? html`<gps-panel></gps-panel>` : null
             case 'voltage':

@@ -3,6 +3,11 @@
 #include <Arduino.h>
 #endif
 
+// USB JTAG and the TinyUSB joystick cannot share the ESP32-S3 OTG peripheral.
+#if defined(ESP32_S3_USB_JTAG_ENABLED)
+#undef USE_USB_JOYSTICK
+#endif
+
 // Used to XOR with OtaCrcInitializer and macSeed to reduce compatibility with previous versions.
 // It should be incremented when the OTA packet structure is modified.
 #define OTA_VERSION_ID      4

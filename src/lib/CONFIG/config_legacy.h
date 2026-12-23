@@ -252,3 +252,91 @@ typedef struct {
 // V11 changed
 // rx_config_pwm_t to add stretch and changed failsafe from 988-2012 to 476-2523
 
+typedef union {
+    struct {
+        uint32_t failsafe:11,    // us output during failsafe +476
+                 inputChannel:4, // 0-based input channel
+                 inverted:1,     // invert channel output
+                 mode:4,         // Output mode (eServoOutputMode)
+                 stretched:1,    // expand the channel input to 500us - 2500us
+                 narrow:1,       // Narrow output mode (half pulse width)
+                 failsafeMode:2, // failsafe output mode (eServoOutputFailsafeMode)
+                 unused:8;
+    } val;
+    uint32_t raw;
+} v11_rx_config_pwm_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t    version;
+    uint8_t     uid[UID_LEN];
+    uint8_t     unused_padding;
+    uint8_t     serial1Protocol:4,
+                serial1Protocol_unused:4;
+    uint32_t    flash_discriminator;
+    struct __attribute__((packed)) {
+        uint16_t    scale;
+        int16_t     offset;
+    } vbat;
+    uint8_t     bindStorage:2,
+                power:4,
+                antennaMode:2;
+    uint8_t     powerOnCounter:2,
+                forceTlmOff:1,
+                rateInitialIdx:5;
+    uint8_t     modelId;
+    uint8_t     serialProtocol:4,
+                failsafeMode:2,
+                antennaGroup:1,
+                unused:1;
+    v11_rx_config_pwm_t pwmChannels[PWM_MAX_CHANNELS] __attribute__((aligned(4)));
+    uint8_t     teamraceChannel:4,
+                teamracePosition:3,
+                teamracePitMode:1;
+    uint8_t     targetSysId;
+    uint8_t     sourceSysId;
+} v11_rx_config_t;
+
+// V12 added USB joystick mappings
+
+typedef union {
+    struct {
+        uint16_t type:2,
+                 axis:3,
+                 inverted:1,
+                 positions:3,
+                 unused:7;
+    } val;
+    uint16_t raw;
+} v12_rx_config_usb_joystick_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t    version;
+    uint8_t     uid[UID_LEN];
+    uint8_t     unused_padding;
+    uint8_t     serial1Protocol:4,
+                serial1Protocol_unused:4;
+    uint32_t    flash_discriminator;
+    struct __attribute__((packed)) {
+        uint16_t    scale;
+        int16_t     offset;
+    } vbat;
+    uint8_t     bindStorage:2,
+                power:4,
+                antennaMode:2;
+    uint8_t     powerOnCounter:2,
+                forceTlmOff:1,
+                rateInitialIdx:5;
+    uint8_t     modelId;
+    uint8_t     serialProtocol:4,
+                failsafeMode:2,
+                antennaGroup:1,
+                unused:1;
+    v11_rx_config_pwm_t pwmChannels[PWM_MAX_CHANNELS] __attribute__((aligned(4)));
+    uint8_t     teamraceChannel:4,
+                teamracePosition:3,
+                teamracePitMode:1;
+    uint8_t     targetSysId;
+    uint8_t     sourceSysId;
+    v12_rx_config_usb_joystick_t usbJoystick[PWM_MAX_CHANNELS] __attribute__((aligned(4)));
+} v12_rx_config_t;
+

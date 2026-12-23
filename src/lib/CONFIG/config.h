@@ -17,7 +17,7 @@
 #define RX_CONFIG_MAGIC     (0b10U << 30)
 
 #define TX_CONFIG_VERSION   8U
-#define RX_CONFIG_VERSION   11U
+#define RX_CONFIG_VERSION   12U
 
 class BindphraseConfigurable
 {
@@ -223,6 +223,23 @@ typedef enum : uint8_t {
     BINDSTORAGE_ADMINISTERED = 3,
 } rx_config_bindstorage_t;
 
+typedef enum : uint8_t {
+    USB_JOYSTICK_MAPPING_NONE,
+    USB_JOYSTICK_MAPPING_AXIS,
+    USB_JOYSTICK_MAPPING_BUTTON,
+} usb_joystick_mapping_type_t;
+
+typedef union {
+    struct {
+        uint16_t type:2,
+                 axis:3,
+                 inverted:1,
+                 positions:3,
+                 unused:7;
+    } val;
+    uint16_t raw;
+} rx_config_usb_joystick_t;
+
 typedef union {
     struct {
         uint32_t failsafe:11,    // us output during failsafe +476 (e.g. 1024 here would be 1500us)
@@ -269,6 +286,7 @@ typedef struct __attribute__((packed)) {
                 teamracePitMode:1;  // FUTURE: Enable pit mode when disabling model
     uint8_t     targetSysId;
     uint8_t     sourceSysId;
+    rx_config_usb_joystick_t usbJoystick[CRSF_NUM_CHANNELS] __attribute__((aligned(4)));
 } rx_config_t;
 
 class RxConfig : public BindphraseConfigurable
@@ -294,6 +312,7 @@ public:
     uint8_t GetAntennaGroup() const { return m_config.antennaGroup; }
     bool     IsModified() const { return m_modified != 0; }
     const rx_config_pwm_t *GetPwmChannel(uint8_t ch) const { return &m_config.pwmChannels[ch]; }
+    uint16_t GetUSBJoystickChannelRaw(uint8_t ch) const { return m_config.usbJoystick[ch].raw; }
     bool GetForceTlmOff() const { return m_config.forceTlmOff; }
     uint8_t GetRateInitialIdx() const { return m_config.rateInitialIdx; }
     eSerialProtocol GetSerialProtocol() const { return (eSerialProtocol)m_config.serialProtocol; }
@@ -322,6 +341,7 @@ public:
     void SetStorageProvider(ELRS_EEPROM *eeprom);
     void SetPwmChannel(uint8_t ch, uint16_t failsafe, uint8_t inputCh, bool inverted, uint8_t mode, uint8_t stretched);
     void SetPwmChannelRaw(uint8_t ch, uint32_t raw);
+    void SetUSBJoystickChannelRaw(uint8_t ch, uint16_t raw);
     void SetForceTlmOff(bool forceTlmOff);
     void SetRateInitialIdx(uint8_t rateInitialIdx);
     void SetSerialProtocol(eSerialProtocol serialProtocol);
@@ -347,6 +367,7 @@ private:
     void UpgradeEepromV6();
     void UpgradeEepromV7V8(uint8_t ver);
     void UpgradeEepromV9V10(uint8_t ver);
+    void UpgradeEepromV11();
 
     rx_config_t m_config;
     ELRS_EEPROM *m_eeprom;

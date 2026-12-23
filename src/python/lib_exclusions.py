@@ -25,7 +25,9 @@ LIBRARY_EXCLUSIONS = {
     },
     "RX": {
         "*": ("ADC","Backpack","BLE","GSENSOR","Handset","POWER_DETECT","SCREEN","tx-crsf","VTX"),
-        "esp8266": ("VTXSPI",),
+        "esp32": ("USBJoystick",),
+        "esp32c3": ("USBJoystick",),
+        "esp8266": ("VTXSPI","USBJoystick"),
     }
 }
 
