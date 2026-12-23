@@ -28,5 +28,7 @@ public:
 
 private:
     uint16_t pCommand = 0;
-    uint32_t pTimeout = 0;
+    // How long the next command waits for the previous one. The first one follows a reset, after which BUSY is
+    // high for 230ms. It must not wait forever, or a missing radio hangs the boot instead of being detected.
+    uint32_t pTimeout = 500000;
 };
