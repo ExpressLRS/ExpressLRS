@@ -41,8 +41,11 @@ public:
                 break;
             if (match == COMPLETE)
             {
-                count = 0;
-                break;
+                // There may be more data behind a packet that was only found after passing on the bytes before it
+                const uint16_t total = packetLength();
+                count -= total;
+                memmove(buf, buf + total, count);
+                continue;
             }
             out[outLen++] = buf[0];
             memmove(buf, buf + 1, --count);
@@ -73,6 +76,12 @@ private:
         return crc;
     }
 
+    /// @brief Length of the packet at the start of buf, needs a complete header
+    uint16_t packetLength() const
+    {
+        return HEADER_LEN + (buf[6] | (buf[7] << 8)) + 1;
+    }
+
     match_e check() const
     {
         if (buf[0] != '$')
@@ -86,7 +95,7 @@ private:
         const uint16_t payloadSize = buf[6] | (buf[7] << 8);
         if (payloadSize > MAX_PAYLOAD)
             return NONE;
-        const uint16_t total = HEADER_LEN + payloadSize + 1;
+        const uint16_t total = packetLength();
         if (count < total)
             return PARTIAL;
         uint8_t crc = 0;

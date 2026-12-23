@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <algorithm>
 #include <vector>
@@ -108,6 +109,19 @@ void test_interrupted_packet_does_not_hide_the_next()
     assertSame(expected, run(f, in, true));
 }
 
+void test_data_behind_a_packet_found_late_is_kept()
+{
+    // The start of a long packet, cut off, hides a complete packet and the data behind it until its CRC fails
+    for (int cutLen = 8; cutLen < 25; ++cutLen)
+    {
+        MspStreamFilter f; const bytes version = msp(0x0010, 16); bytes cut(version.begin(), version.begin() + cutLen);
+        bytes mav; for (int i = 0; i < 80; ++i) mav.push_back(i + 0x80);
+        bytes in = cut; append(in, msp(0x0383, 6)); append(in, mav);
+        bytes expected = cut; append(expected, mav);
+        assertSame(expected, run(f, in, true));
+    }
+}
+
 // 333 Full in MAVLink mode: 1:2 telemetry and RC packets in between leave 1/4 of the packets for 10 uplink bytes
 static double headTrackingThatGetsThrough(bool filtered)
 {
@@ -143,6 +157,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_mixed_stream_keeps_mavlink);
     RUN_TEST(test_bad_crc_and_oversize_are_passed_on);
     RUN_TEST(test_interrupted_packet_does_not_hide_the_next);
+    RUN_TEST(test_data_behind_a_packet_found_late_is_kept);
     RUN_TEST(test_head_tracking_no_longer_stalls);
     return UNITY_END();
 }
