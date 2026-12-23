@@ -4,6 +4,7 @@
 #include "common.h"
 #if defined(PLATFORM_ESP32)
 #include "config.h"
+#include "SecondarySerial.h"
 #include "driver/gpio.h"
 #include "hal/uart_ll.h"
 #include "esp32-hal-matrix.h"
@@ -249,6 +250,8 @@ SerialSRXL2::SerialSRXL2(Stream *output, Stream *input, int8_t txPin, uint8_t se
     if (!supportsSRXL2(port, pin)) return;
 #endif
 #if defined(CONFIG_IDF_TARGET_ESP32)
+    // Serial3 reconfigures last, so release it now when the same update turns it off.
+    if (config.GetSerial2Protocol() == PROTOCOL_SERIAL1_OFF) serial2Port.shutdown();
     if (uart_is_driver_installed(UART_NUM_2)) return;
 #endif
     // Claim before touching either UART, its IRQ/clock, the signal, or telemetry.

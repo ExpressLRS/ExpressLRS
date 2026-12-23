@@ -7,16 +7,22 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-STOCK = "50c7702cbed71c16b8794db017f02ef130c928f7"
+STOCK = "df291e7cee2605d6af7afb775f8a4af5be651e51"
 
 
 def check_dual_factories(compiler, environment, directory):
     source = (ROOT / "src/src/rx_main.cpp").read_text()
-    stock = subprocess.check_output(["git", "show", f"{STOCK}:src/src/rx_main.cpp"], cwd=ROOT, text=True)
+    def secondary_serial(stock):
+        def read(ext):
+            path = f"src/src/rx-serial/SecondarySerial.{ext}"
+            text = (subprocess.check_output(["git", "show", f"{STOCK}:{path}"], cwd=ROOT, text=True)
+                    if stock else (ROOT / path).read_text())
+            return re.sub(r'^#(?:include|pragma).*$', '', text, flags=re.M)
+        return read("h") + '\n' + read("cpp")
     common = (ROOT / "src/include/common.h").read_text()
     enums = '\n'.join(re.findall(r'enum (?:eSerial(?:1)?Protocol|eServoOutputMode)\s*:\s*uint8_t\s*\{.*?\};', common, re.S))
     support = (ROOT / "src/include/SRXL2Config.h").read_text()
-    support = support.replace('#pragma once', '').replace('#include "common.h"', '').replace('#include "soc/soc_caps.h"', '')
+    support = re.sub(r'^#(?:include|pragma).*$', '', support, flags=re.M)
     boundary = r"""
 #include <cassert>
 #include <cstdint>
@@ -26,6 +32,7 @@ def check_dual_factories(compiler, environment, directory):
 #define TARGET_RX
 #define PLATFORM_ESP32
 #define CONFIG_IDF_TARGET_ESP32
+#define HAS_SERIAL3
 #define SOC_GPIO_VALID_OUTPUT_GPIO_MASK 0xFFFFFFFFULL
 #define UNDEF_PIN -1
 #define U0TXD_GPIO_NUM 1
@@ -51,7 +58,7 @@ bool pwmSerialDefined = false;
 #define DBGLN(...) ((void)0)
 struct Stream { virtual ~Stream() = default; };
 struct NullStream : Stream {};
-struct Uart {
+struct Uart : Stream {
     uint8_t port = 0;
     unsigned begins = 0, ends = 0, baud = 0, format = 0;
     int8_t rx = -1, tx = -1;
@@ -61,12 +68,20 @@ struct Uart {
         ++begins; baud = b; format = f; rx = r; tx = t; inverted = i;
     }
     void end() { ++ends; }
-} Serial, Serial1;
+} Serial, Serial1, Serial2;
+using HardwareSerial = Uart;
+enum nameType { HARDWARE_serial1_rx, HARDWARE_serial1_tx, HARDWARE_serial2_rx, HARDWARE_serial2_tx };
+int8_t hardware_pin(nameType pin) {
+    if (pin == HARDWARE_serial1_rx) return secondaryRx;
+    if (pin == HARDWARE_serial1_tx) return secondaryTx;
+    return pin == HARDWARE_serial2_tx ? 15 : -1;
+}
 struct Driver {
     Driver() = default;
     Driver(Stream &, Stream &) {}
     Driver(Stream &, int8_t) {}
     Driver(Stream &, Stream &, int8_t) {}
+    Driver(Stream &, Stream &, int8_t, uint8_t) {}
     virtual ~Driver() = default;
 };
 #define MOCK_DRIVER(name) struct name : Driver { using Driver::Driver; };
@@ -74,11 +89,10 @@ MOCK_DRIVER(SerialNOOP) MOCK_DRIVER(SerialAirPort) MOCK_DRIVER(SerialScorpion_TL
 MOCK_DRIVER(SerialSBUS) MOCK_DRIVER(SerialSUMD) MOCK_DRIVER(SerialMavlink)
 MOCK_DRIVER(SerialDisplayport) MOCK_DRIVER(SerialGPS) MOCK_DRIVER(SerialHoTT_TLM)
 MOCK_DRIVER(SerialCRSF) MOCK_DRIVER(SerialTramp) MOCK_DRIVER(SerialSmartAudio)
-Stream output, input, output1, input1;
+using SerialIO = Driver;
+Stream output, input;
 #define SERIAL_PROTOCOL_TX output
 #define SERIAL_PROTOCOL_RX input
-#define SERIAL1_PROTOCOL_TX output1
-#define SERIAL1_PROTOCOL_RX input1
 struct SerialSRXL2 : Driver {
     static SerialSRXL2 *owner;
     Stream *out, *in;
@@ -91,62 +105,75 @@ struct SerialSRXL2 : Driver {
     static bool ownsPort(uint8_t port) { return owner && owner->port == port; }
 };
 SerialSRXL2 *SerialSRXL2::owner = nullptr;
-Driver *serialIO = nullptr, *serial1IO = nullptr;
+Driver *serialIO = nullptr;
 SerialMavlink *serialMavlink = nullptr;
 Stream *BackpackOrLogStrm = nullptr;
 uint32_t serialBaud = 420000;
 struct { bool is_airport = false; uint32_t uart_baud = 420000; } firmwareOptions;
 """
     config = r"""
-struct Pwm { struct { uint8_t mode = 0; } val; } pwm[4];
-struct {
+struct Pwm {
+    struct { uint8_t mode = 0; } val;
+    eServoOutputMode getMode() const { return (eServoOutputMode)val.mode; }
+} pwm[4];
+struct RxConfig {
     eSerialProtocol primary = PROTOCOL_CRSF;
     eSerial1Protocol secondary = PROTOCOL_SERIAL1_OFF;
     eSerialProtocol GetSerialProtocol() const { return primary; }
     eSerial1Protocol GetSerial1Protocol() const { return secondary; }
+    eSerial1Protocol tertiary = PROTOCOL_SERIAL1_OFF;
+    eSerial1Protocol GetSerial2Protocol() const { return tertiary; }
     Pwm *GetPwmChannel(uint8_t ch) { return &pwm[ch]; }
 } config;
 """
     probe = r"""
 static void clear() {
     delete serialIO; serialIO = nullptr;
-    delete serial1IO; serial1IO = nullptr;
+    delete serial1Port.io; serial1Port.io = nullptr;
     delete BackpackOrLogStrm; BackpackOrLogStrm = nullptr;
     Serial = Uart(); Serial1 = Uart(); Serial1.port = 1;
 }
 int main() {
+    config.tertiary = PROTOCOL_SERIAL1_SRXL2_AIR;
+    serial2Port.setup();
+    assert(!serial2Port.io && Serial2.begins == 0);
+    config.tertiary = PROTOCOL_SERIAL1_CRSF;
     config.primary = PROTOCOL_SRXL2_AIR;
-    setupSerial(); setupSerial1();
+    setupSerial(); serial2Port.setup();
+    assert(dynamic_cast<SerialNOOP *>(serialIO) && dynamic_cast<SerialCRSF *>(serial2Port.io));
+    serial2Port.shutdown(); clear();
+    config.tertiary = PROTOCOL_SERIAL1_OFF;
+    setupSerial(); serial1Port.setup();
     assert(SerialSRXL2::ownsPort(0));
     config.primary = PROTOCOL_CRSF; config.secondary = PROTOCOL_SERIAL1_SRXL2_AIR;
-    reconfigureSerial(); reconfigureSerial1();
+    reconfigureSerial(); serial1Port.reconfigure();
     assert(SerialSRXL2::ownsPort(1));
     clear();
     config.secondary = PROTOCOL_SERIAL1_SRXL2;
-    setupSerial(); setupSerial1();
-    auto smart = dynamic_cast<SerialSRXL2 *>(serial1IO);
+    setupSerial(); serial1Port.setup();
+    auto smart = dynamic_cast<SerialSRXL2 *>(serial1Port.io);
     assert(dynamic_cast<SerialCRSF *>(serialIO) && smart);
-    assert(smart->port == 1 && smart->pin == 14 && smart->out == &output1 && smart->in == &input1);
+    assert(smart->port == 1 && smart->pin == 14 && smart->out == &Serial1 && smart->in == &Serial1);
     assert(Serial1.begins == 0); // The Smart constructor alone initializes its shared wire.
     clear();
     config.primary = PROTOCOL_SRXL2; config.secondary = PROTOCOL_SERIAL1_CRSF;
-    setupSerial(); setupSerial1();
+    setupSerial(); serial1Port.setup();
     smart = dynamic_cast<SerialSRXL2 *>(serialIO);
     assert(smart && smart->port == 0 && smart->pin == 1 && Serial.begins == 0);
-    assert(dynamic_cast<SerialCRSF *>(serial1IO) && Serial1.begins == 1);
+    assert(dynamic_cast<SerialCRSF *>(serial1Port.io) && Serial1.begins == 1);
     clear();
     config.secondary = PROTOCOL_SERIAL1_SRXL2;
-    setupSerial(); setupSerial1();
-    assert(dynamic_cast<SerialSRXL2 *>(serialIO) && !serial1IO); // Boot recovery favors eligible primary.
+    setupSerial(); serial1Port.setup();
+    assert(dynamic_cast<SerialSRXL2 *>(serialIO) && !serial1Port.io); // Boot recovery favors eligible primary.
     clear();
     firmwareOptions.is_airport = true;
-    setupSerial(); setupSerial1();
-    assert(dynamic_cast<SerialAirPort *>(serialIO) && dynamic_cast<SerialSRXL2 *>(serial1IO));
+    setupSerial(); serial1Port.setup();
+    assert(dynamic_cast<SerialAirPort *>(serialIO) && dynamic_cast<SerialSRXL2 *>(serial1Port.io));
     clear(); firmwareOptions.is_airport = false;
     config.primary = PROTOCOL_CRSF;
     primaryRx = primaryTx = -1; noSerialPins = true;
-    setupSerial(); setupSerial1();
-    assert(dynamic_cast<SerialNOOP *>(serialIO) && dynamic_cast<SerialSRXL2 *>(serial1IO));
+    setupSerial(); serial1Port.setup();
+    assert(dynamic_cast<SerialNOOP *>(serialIO) && dynamic_cast<SerialSRXL2 *>(serial1Port.io));
     clear();
     config.primary = PROTOCOL_SRXL2; config.secondary = PROTOCOL_SERIAL1_OFF;
     pinCount = 4; pwm[0].val.mode = pwm[1].val.mode = somSerial; noSerialPins = false;
@@ -158,28 +185,28 @@ int main() {
     clear();
     primaryTx = 1; config.primary = PROTOCOL_CRSF; config.secondary = PROTOCOL_SERIAL1_SRXL2;
     pwm[2].val.mode = pwm[3].val.mode = somSerial1TX;
-    setupSerial1(); smart = dynamic_cast<SerialSRXL2 *>(serial1IO);
+    serial1Port.setup(); smart = dynamic_cast<SerialSRXL2 *>(serial1Port.io);
     assert(smart && smart->pin == 14); // Fixed TX wins over conflicting fallback candidates.
     clear(); secondaryTx = -1;
-    setupSerial1(); smart = dynamic_cast<SerialSRXL2 *>(serial1IO);
+    serial1Port.setup(); smart = dynamic_cast<SerialSRXL2 *>(serial1Port.io);
     assert(smart && smart->pin == 15); // Stock fallback is the last matching output.
     clear(); pwm[2].val.mode = pwm[3].val.mode = somSerial1RX;
-    setupSerial1(); assert(!serial1IO && Serial1.begins == 0); // RX cannot replace missing Smart TX.
+    serial1Port.setup(); assert(!serial1Port.io && Serial1.begins == 0); // RX cannot replace missing Smart TX.
     clear(); secondaryTx = 14; pwm[2].val.mode = som50Hz;
-    setupSerial1(); assert(!serial1IO); // No PWM detachment in the Smart factory.
+    serial1Port.setup(); assert(!serial1Port.io); // No PWM detachment in the Smart factory.
     clear(); pwm[2].val.mode = somSerial1TX; primaryTx = 14;
-    setupSerial1(); assert(!serial1IO); // Primary overlap rejected.
+    serial1Port.setup(); assert(!serial1Port.io); // Primary overlap rejected.
     clear(); primaryTx = 1; secondaryTx = 14; pinCount = 0;
     primaryTx = 10; secondaryTx = -1; secondaryRx = 5;
     config.primary = PROTOCOL_SRXL2; config.secondary = PROTOCOL_SERIAL1_SBUS;
-    setupSerial(); setupSerial1();
-    assert(dynamic_cast<SerialSRXL2 *>(serialIO) && !serial1IO && Serial1.begins == 0);
+    setupSerial(); serial1Port.setup();
+    assert(dynamic_cast<SerialSRXL2 *>(serialIO) && !serial1Port.io && Serial1.begins == 0);
     clear(); secondaryTx = 10;
-    setupSerial(); setupSerial1();
-    assert(dynamic_cast<SerialNOOP *>(serialIO) && dynamic_cast<SerialSBUS *>(serial1IO));
+    setupSerial(); serial1Port.setup();
+    assert(dynamic_cast<SerialNOOP *>(serialIO) && dynamic_cast<SerialSBUS *>(serial1Port.io));
     clear(); secondaryRx = -1; config.secondary = PROTOCOL_SERIAL1_GPS;
-    setupSerial(); setupSerial1();
-    assert(dynamic_cast<SerialSRXL2 *>(serialIO) && !serial1IO && Serial1.begins == 0);
+    setupSerial(); serial1Port.setup();
+    assert(dynamic_cast<SerialSRXL2 *>(serialIO) && !serial1Port.io && Serial1.begins == 0);
     clear(); config.primary = PROTOCOL_CRSF; primaryTx = 1;
     // Compare every ordinary factory case with and without each of its pins.
     for (unsigned pins = 0; pins < 4; ++pins) {
@@ -187,47 +214,49 @@ int main() {
         secondaryTx = pins & 2 ? 14 : -1;
         for (unsigned p = 0; p < PROTOCOL_SERIAL1_SRXL2; ++p) {
             config.secondary = static_cast<eSerial1Protocol>(p);
-            setupUpstreamSerial1();
+            stock::serial1Port.setup();
+            auto *reference = stock::serial1Port.io;
             assert(serial1HasRequiredPins(config.secondary, secondaryRx, secondaryTx) ==
-                   (config.secondary == PROTOCOL_SERIAL1_OFF || serial1IO != nullptr));
-            const auto *expected = serial1IO ? &typeid(*serial1IO) : nullptr;
+                   (config.secondary == PROTOCOL_SERIAL1_OFF || reference != nullptr));
+            const auto *expected = reference ? &typeid(*reference) : nullptr;
+            stock::serial1Port.shutdown();
             const Uart uart = Serial1;
-            clear(); setupSerial1();
-            assert((serial1IO ? &typeid(*serial1IO) : nullptr) == expected);
+            clear(); serial1Port.setup();
+            assert((serial1Port.io ? &typeid(*serial1Port.io) : nullptr) == expected);
             assert(Serial1.begins == uart.begins && Serial1.baud == uart.baud && Serial1.format == uart.format);
             assert(Serial1.rx == uart.rx && Serial1.tx == uart.tx && Serial1.inverted == uart.inverted);
             clear();
         }
     }
     config.primary = PROTOCOL_CRSF; config.secondary = PROTOCOL_SERIAL1_CRSF;
-    setupSerial(); setupSerial1();
-    assert(dynamic_cast<SerialCRSF *>(serialIO) && dynamic_cast<SerialCRSF *>(serial1IO));
+    setupSerial(); serial1Port.setup();
+    assert(dynamic_cast<SerialCRSF *>(serialIO) && dynamic_cast<SerialCRSF *>(serial1Port.io));
     clear();
     config.secondary = PROTOCOL_SERIAL1_SRXL2;
-    setupSerial(); setupSerial1();
+    setupSerial(); serial1Port.setup();
     assert(SerialSRXL2::ownsPort(1));
     config.primary = PROTOCOL_SRXL2; config.secondary = PROTOCOL_SERIAL1_OFF;
-    reconfigureSerial(); reconfigureSerial1(); // Upstream dispatches Serial0 first.
-    assert(SerialSRXL2::ownsPort(0) && !serial1IO);
+    reconfigureSerial(); serial1Port.reconfigure(); // Upstream dispatches Serial0 first.
+    assert(SerialSRXL2::ownsPort(0) && !serial1Port.io);
     config.primary = PROTOCOL_CRSF; config.secondary = PROTOCOL_SERIAL1_SRXL2;
-    reconfigureSerial(); reconfigureSerial1();
+    reconfigureSerial(); serial1Port.reconfigure();
     assert(SerialSRXL2::ownsPort(1) && dynamic_cast<SerialCRSF *>(serialIO));
     clear();
     std::puts("Dual factories: stock protocols, Smart port handoff, PWM fallback, overlap and boot recovery passed");
 }
 """
     def function(text, name):
-        match = re.search(rf'^(?:static )?void {name}\(\)\s*\{{.*?^\}}', text, re.M | re.S)
+        match = re.search(rf'^(?:static )?(?:void|bool) {name}\([^)]*\)\s*\{{.*?^\}}', text, re.M | re.S)
         assert match, name
         return match.group()
 
     cpp = Path(directory) / "dual.cpp"
     executable = Path(directory) / "dual.exe"
-    cpp.write_text(boundary + enums + support + config
-                   + function(stock, 'setupSerial1').replace('setupSerial1()', 'setupUpstreamSerial1()')
-                   + ''.join(function(source, name) for name in (
-                       'updatePwmSerialDefined', 'setupSerial', 'setupSerial1', 'serialShutdown', 'serial1Shutdown',
-                       'reconfigureSerial', 'reconfigureSerial1')) + probe)
+    cpp.write_text(boundary + enums + config + support
+                   + '\nnamespace stock {\n' + secondary_serial(True) + '\n}\n' + secondary_serial(False)
+                   + '\n'.join(function(source, name) for name in (
+                       'getSerialPins', 'serialHasRequiredPins', 'updatePwmSerialDefined', 'setupSerial',
+                       'serialShutdown', 'reconfigureSerial')) + probe)
     subprocess.run([compiler, '-std=c++11', str(cpp), '-o', str(executable)], env=environment, check=True)
     subprocess.run([str(executable)], env=environment, check=True)
 
@@ -240,7 +269,7 @@ def check_teamrace(compiler, environment, directory):
 #define GPIO_PIN_PWM_OUTPUTS_COUNT 1
 struct Config {
     uint8_t position = 1, channel = 10;
-    struct { struct { uint8_t mode = 0; } val; } pwm;
+    struct { uint8_t getMode() const { return 0; } } pwm;
     const auto *GetPwmChannel(uint8_t) const { return &pwm; }
     uint8_t GetSerialProtocol() const { return 0; }
     uint8_t GetTeamracePosition() const { return position; }
@@ -264,6 +293,7 @@ extern Config config;
 Config config;
 bool wifiModeActive = false;
 void reconfigureSerial() {}
+bool OtaIsChannelDataComplete(const uint32_t *) { return true; }
 connectionState_e connectionState = connected;
 bool connectionHasModelMatch = true, teamraceHasModelMatch = true;
 uint32_t ChannelData[CRSF_NUM_CHANNELS] = {};
@@ -333,6 +363,8 @@ struct Driver {
     Driver() = default;
     Driver(Stream &, Stream &) {}
     Driver(Stream &, int8_t) {}
+    Driver(Stream &, Stream &, bool) {}
+    Driver(Stream &, Stream &, int8_t, uint8_t) {}
     virtual ~Driver() = default;
 };
 #define MOCK_DRIVER(name) struct name : Driver { using Driver::Driver; };
@@ -347,6 +379,9 @@ MOCK_DRIVER(SerialGPS)
 MOCK_DRIVER(SerialHoTT_TLM)
 MOCK_DRIVER(SerialCRSF)
 #define GPIO_PIN_RCSIGNAL_TX 1
+#define DBGLN(...) ((void)0)
+void getSerialPins(int8_t &rx, int8_t &tx) { rx = 3; tx = 1; }
+bool serialHasRequiredPins(int8_t, int8_t) { return true; }
 void updatePwmSerialDefined() {} // This probe has a fixed primary TX pin.
 #define UNDEF_PIN -1
 #define U0TXD_GPIO_NUM 1

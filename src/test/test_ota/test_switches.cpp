@@ -321,6 +321,71 @@ void test_channelDataComplete_16ch()
     TEST_ASSERT_TRUE(OtaIsChannelDataComplete(ChannelData));
 }
 
+// Expected channel range per mode: 0-based channels up to lastChannel, plus CH14 (arm status)
+static void assertChannelsInMode(uint8_t lastChannel)
+{
+    for (uint8_t ch = 0; ch < 16; ++ch)
+    {
+        const bool expected = ch <= lastChannel || ch == 13;
+        TEST_ASSERT_EQUAL_MESSAGE(expected, OtaIsChannelInCurrentMode(ch), "channel");
+    }
+}
+
+void test_channelInCurrentMode()
+{
+    OtaUpdateSerializers(smHybridOr16ch, OTA4_PACKET_SIZE); // Hybrid8
+    assertChannelsInMode(11);
+
+    OtaUpdateSerializers(smWideOr8ch, OTA4_PACKET_SIZE); // HybridWide
+    assertChannelsInMode(11);
+
+    OtaUpdateSerializers(smWideOr8ch, OTA8_PACKET_SIZE); // Full res 8ch
+    assertChannelsInMode(7);
+
+    OtaUpdateSerializers(sm12ch, OTA8_PACKET_SIZE); // Full res 12ch
+    assertChannelsInMode(11);
+
+    OtaUpdateSerializers(smHybridOr16ch, OTA8_PACKET_SIZE); // Full res 16ch
+    assertChannelsInMode(15);
+}
+
+// TXs before 4.2 do not send the 12ch bit in the SYNC, so the RX unpacks their 12ch packets in 8ch mode
+void test_channelInCurrentMode_12chFromOldTx()
+{
+    OTA_Packet8_s low = {};
+    OTA_Packet8_s high = {};
+    uint32_t channelsIn[CRSF_NUM_CHANNELS];
+    for (unsigned ch = 0; ch < CRSF_NUM_CHANNELS; ++ch)
+        channelsIn[ch] = 200 + ch * 100;
+
+    // TX side
+    OtaUpdateSerializers(sm12ch, OTA8_PACKET_SIZE);
+    OtaSetFullResNextChannelSet(false);
+    OtaPackChannelData((OTA_Packet_s *)&low, channelsIn, false);
+    OtaPackChannelData((OTA_Packet_s *)&high, channelsIn, false);
+
+    // RX side, high channels received first: not complete until CH5-CH8 have arrived too
+    OtaUpdateSerializers(smWideOr8ch, OTA8_PACKET_SIZE);
+    resetTestChannelData();
+    OtaResetChannelDataComplete();
+    OtaUnpackChannelData((OTA_Packet_s *)&high, ChannelData);
+    assertChannelsInMode(11);
+    TEST_ASSERT_FALSE(OtaIsChannelDataComplete(ChannelData));
+    OtaUnpackChannelData((OTA_Packet_s *)&low, ChannelData);
+    assertChannelsInMode(11);
+    TEST_ASSERT_TRUE(OtaIsChannelDataComplete(ChannelData));
+    for (unsigned ch = 0; ch < 12; ++ch)
+        TEST_ASSERT_EQUAL(channelsIn[ch], ChannelData[ch]);
+
+    // A reconnect starts again as 8ch, and stays there for a TX that really is in 8ch mode
+    OtaUpdateSerializers(smWideOr8ch, OTA8_PACKET_SIZE);
+    assertChannelsInMode(7);
+    OTA_Packet8_s packet8ch = {};
+    OtaPackChannelData((OTA_Packet_s *)&packet8ch, channelsIn, false);
+    OtaUnpackChannelData((OTA_Packet_s *)&packet8ch, ChannelData);
+    assertChannelsInMode(7);
+}
+
 /* Check the HybridWide encoding of a packet for OTA tx
 */
 void test_encodingHybridWide(uint8_t nonce)
@@ -748,6 +813,8 @@ int main(int argc, char **argv)
     RUN_TEST(test_channelDataComplete_wide8ch);
     RUN_TEST(test_channelDataComplete_12ch);
     RUN_TEST(test_channelDataComplete_16ch);
+    RUN_TEST(test_channelInCurrentMode);
+    RUN_TEST(test_channelInCurrentMode_12chFromOldTx);
 
     RUN_TEST(test_encodingHybridWide_low);
     RUN_TEST(test_decodingHybridWide_AUX1);

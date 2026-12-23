@@ -7,13 +7,15 @@ import {postWithFeedback} from "../utils/feedback.js"
 export const PWM_MODE_SERIAL = 10
 export const PWM_MODE_SERIAL2RX = 14
 export const PWM_MODE_SERIAL2TX = 15
+export const PWM_MODE_SERIAL3RX = 16
+export const PWM_MODE_SERIAL3TX = 17
+
+// The output mode is 4 bits at bit 16, with a fifth bit at bit 24 for modes from 16 on
+export const pwmModeFromConfig = (config) => ((config >> 16) & 15) | (((config >> 24) & 1) << 4)
+const pwmModeToConfig = (mode) => ((mode & 15) << 16) | (((mode >> 4) & 1) << 24)
 
 @customElement('connections-panel')
 class ConnectionsPanel extends LitElement {
-    pinModes = []
-    pinRxIndex = undefined
-    pinTxIndex = undefined
-
     createRenderRoot() {
         this._onFormEdited = this._onFormEdited.bind(this)
         return this
@@ -154,19 +156,21 @@ class ConnectionsPanel extends LitElement {
         else if (!!(features & 32)) str.push(html`<span style="color: #696969; background-color: #36b5ff" class="badge">RX2</span>`)
         else if (!!(features & 64)) str.push(html`<span style="color: #696969; background-color: #36b5ff" class="badge">TX2</span>`)
 
+        // Serial3
+        if ((features & 384) === 384) str.push(html`<span style="color: #696969; background-color: #b09cff" class="badge">Serial3</span>`)
+        else if (!!(features & 128)) str.push(html`<span style="color: #696969; background-color: #b09cff" class="badge">RX3</span>`)
+        else if (!!(features & 256)) str.push(html`<span style="color: #696969; background-color: #b09cff" class="badge">TX3</span>`)
+
         return str
     }
 
     _renderConnectionPins() {
-        this.pinRxIndex = undefined
-        this.pinTxIndex = undefined
-        this.pinModes = []
         const htmlFields = []
         elrsState.config.pwm.forEach((item, index) => {
             const failsafe = (item.config & 2047) + 476; // 11 bits
             const ch = (item.config >> 11) & 15; // 4 bits
             const inv = (item.config >> 15) & 1
-            const mode = (item.config >> 16) & 15; // 4 bits
+            const mode = pwmModeFromConfig(item.config) // 5 bits
             const stretch = (item.config >> 20) & 1
             const failsafeMode = (item.config >> 22) & 3; // 2 bits
             const features = item.features
@@ -177,10 +181,8 @@ class ConnectionsPanel extends LitElement {
                 modes.push(undefined, undefined)
             }
             if (features & 1) {
-                this.pinRxIndex = index
                 modes.push('Serial TX')
             } else if (features & 2) {
-                this.pinTxIndex = index
                 modes.push('Serial RX')
             } else {
                 modes.push(undefined)
@@ -190,6 +192,8 @@ class ConnectionsPanel extends LitElement {
             modes.push(undefined)  // true PWM (not yet supported)
             modes.push(features & 32 ? 'Serial2 RX' : undefined)
             modes.push(features & 64 ? 'Serial2 TX' : undefined)
+            modes.push(features & 128 ? 'Serial3 RX' : undefined)
+            modes.push(features & 256 ? 'Serial3 TX' : undefined)
             const selectedMode = modes[mode] ? mode : 0
 
             htmlFields.push(html`
@@ -207,7 +211,6 @@ class ConnectionsPanel extends LitElement {
                         (e) => {this._failsafeModeChange(e.target, index)})}</td>
                 <td><div class="mui-textfield compact"><input id="pwm_${index}_fs" value="${failsafe}" size="6" class="pwmitm" /></div></td></tr>
             `)
-            this.pinModes[index] = selectedMode
         });
         return htmlFields
     }
@@ -224,55 +227,20 @@ class ConnectionsPanel extends LitElement {
         // disable extra fields for serial & i2c pins
         setDisabled(index, Number.parseInt(pinMode.value) >= PWM_MODE_SERIAL)
 
-        const updateOthers = (value, enable) => {
-            if (value > PWM_MODE_SERIAL) { // disable others
-                elrsState.config.pwm.forEach((item, other) => {
-                    if (other !== index) {
-                        document.querySelectorAll(`#pwm_${other}_mode option`).forEach(opt => {
-                            if (opt.value === value) {
-                                opt.disabled = enable
-                            }
-                        })
-                    }
-                })
-            }
-        }
-        updateOthers(pinMode.value, true) // disable others
-        updateOthers(this.pinModes[index], false) // enable others
-        this.pinModes[index] = pinMode.value
+        this._updateSingleUseModes()
+    }
 
-        // put some constraints on pinRx/Tx mode selects
-        if (this.pinRxIndex !== undefined && this.pinTxIndex !== undefined) {
-            const pinRxMode = _(`pwm_${this.pinRxIndex}_mode`)
-            const pinTxMode = _(`pwm_${this.pinTxIndex}_mode`)
-            const pinRxModeValue = Number.parseInt(pinRxMode.value)
-            const pinTxModeValue = Number.parseInt(pinTxMode.value)
-            if (index === this.pinRxIndex) {
-                if (pinRxModeValue === PWM_MODE_SERIAL) { // Serial
-                    pinTxMode.value = PWM_MODE_SERIAL
-                    setDisabled(this.pinRxIndex, true)
-                    setDisabled(this.pinTxIndex, true)
-                    pinTxMode.disabled = true
-                }
-                else if (pinTxModeValue === PWM_MODE_SERIAL) {
-                    pinTxMode.value = 0
-                    setDisabled(this.pinRxIndex, false)
-                    setDisabled(this.pinTxIndex, false)
-                    pinTxMode.disabled = false
-                }
-            }
-            if (index === this.pinTxIndex) {
-                if (pinTxModeValue === PWM_MODE_SERIAL) { // Serial
-                    pinRxMode.value = PWM_MODE_SERIAL
-                    setDisabled(this.pinRxIndex, true)
-                    setDisabled(this.pinTxIndex, true)
-                    pinTxMode.disabled = true
-                }
-            }
-            const pinTx = pinTxMode.value
-            if (pinRxModeValue !== PWM_MODE_SERIAL) pinTxMode.value = pinTx
-        }
-
+    // Modes above Serial (I2C, Serial2, Serial3) can each be used by one output only: disable the ones
+    // another output currently has selected. Derived from the form, so it also undoes unsaved changes.
+    _updateSingleUseModes() {
+        const selects = elrsState.config.pwm.map((_item, index) => _(`pwm_${index}_mode`))
+        selects.forEach((select, index) => {
+            select.querySelectorAll('option').forEach(opt => {
+                const value = Number.parseInt(opt.value)
+                opt.disabled = value > PWM_MODE_SERIAL &&
+                    selects.some((other, otherIndex) => otherIndex !== index && Number.parseInt(other.value) === value)
+            })
+        })
     }
 
     _failsafeModeChange(failsafeMode, index) {
@@ -299,7 +267,7 @@ class ConnectionsPanel extends LitElement {
         const outData = []
         while (inField = _(`pwm_${ch}_ch`)) {
             const inChannel = inField.value
-            const mode = _(`pwm_${ch}_mode`).value
+            const mode = Number.parseInt(_(`pwm_${ch}_mode`).value)
             const invert = _(`pwm_${ch}_inv`).checked ? 1 : 0
             const stretch = _(`pwm_${ch}_stretch`).checked ? 1 : 0
             const failsafeField = _(`pwm_${ch}_fs`)
@@ -310,7 +278,7 @@ class ConnectionsPanel extends LitElement {
             if (normalizeFields) failsafeField.value = failsafe
             let failsafeMode = failsafeModeField.value
 
-            const raw = (failsafeMode << 22) | (stretch << 20) | (mode << 16) | (invert << 15) | (inChannel << 11) | (failsafe - 476)
+            const raw = (failsafeMode << 22) | (stretch << 20) | pwmModeToConfig(mode) | (invert << 15) | (inChannel << 11) | (failsafe - 476)
             // console.log(`PWM ${ch} mode=${mode} input=${inChannel} fs=${failsafe} fsmode=${failsafeMode} inv=${invert} stretch=${stretch} raw=${raw}`)
             outData.push(raw)
             ++ch

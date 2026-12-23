@@ -1,6 +1,9 @@
 #pragma once
 
 #include "common.h"
+#if defined(TARGET_RX) && defined(HAS_SERIAL3)
+#include "config.h"
+#endif
 
 #if defined(PLATFORM_ESP32)
 #include "soc/soc_caps.h"
@@ -36,30 +39,35 @@ inline bool supportsSRXL2(uint8_t port, int8_t signalPin)
 #endif
 }
 
-// Arduino infers UART0's default pins only when both fixed fields are absent.
 #if defined(TARGET_RX)
-inline void resolvePrimarySerialPins(int8_t &rx, int8_t &tx, bool enabled)
+inline uint8_t configuredSerial3Protocol()
+{
+#if defined(HAS_SERIAL3)
+    return config.GetSerial2Protocol();
+#else
+    return 0;
+#endif
+}
+
+// Preview getSerialPins() against the proposed PWM mapping, one direction at a time.
+template<typename ModeAt>
+inline void resolvePrimarySerialPins(int8_t &rx, int8_t &tx, ModeAt modeAt)
 {
     rx = GPIO_PIN_RCSIGNAL_RX;
     tx = GPIO_PIN_RCSIGNAL_TX;
-    if (enabled && rx == UNDEF_PIN && tx == UNDEF_PIN)
+    if (rx != UNDEF_PIN || tx != UNDEF_PIN || !OPT_HAS_SERVO_OUTPUT) return;
+    for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
+    {
+        if (modeAt(ch) != somSerial) continue;
+        if (GPIO_PIN_PWM_OUTPUTS[ch] == U0RXD_GPIO_NUM) rx = U0RXD_GPIO_NUM;
+        if (GPIO_PIN_PWM_OUTPUTS[ch] == U0TXD_GPIO_NUM) tx = U0TXD_GPIO_NUM;
+    }
+#if defined(DEBUG_LOG) || defined(DEBUG_RCVR_LINKSTATS)
+    if (rx != UNDEF_PIN || tx != UNDEF_PIN)
     {
         rx = U0RXD_GPIO_NUM;
         tx = U0TXD_GPIO_NUM;
     }
-}
-
-template<typename ModeAt>
-inline bool primarySerialEnabled(ModeAt modeAt)
-{
-#if defined(DEBUG_CRSF_NO_OUTPUT)
-    return false;
-#else
-    if (GPIO_PIN_RCSIGNAL_RX != UNDEF_PIN || GPIO_PIN_RCSIGNAL_TX != UNDEF_PIN) return true;
-    if (OPT_HAS_SERVO_OUTPUT)
-        for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
-            if (modeAt(ch) == somSerial) return true;
-    return false;
 #endif
 }
 
@@ -96,11 +104,12 @@ inline void resolveSerial1Pins(int8_t &rx, int8_t &tx, ModeAt modeAt)
 #endif
 #endif
 
-inline bool supportsSRXL2()
+template<typename ModeAt>
+inline bool supportsSRXL2(ModeAt modeAt)
 {
 #if defined(TARGET_RX) && defined(PLATFORM_ESP32)
     int8_t rx, tx;
-    resolvePrimarySerialPins(rx, tx, !OPT_CRSF_RCVR_NO_SERIAL);
+    resolvePrimarySerialPins(rx, tx, modeAt);
     return supportsSRXL2(0, tx);
 #else
     return false;
@@ -119,11 +128,16 @@ inline bool isValidSerialProtocolPair(uint8_t primary, uint8_t secondary)
 
 #if defined(TARGET_RX)
 template<typename ModeAt>
-inline bool isValidSRXL2Pin(uint8_t port, uint8_t primary, uint8_t secondary, bool isAirport, ModeAt modeAt)
+inline bool isValidSRXL2Pin(uint8_t port, uint8_t primary, uint8_t secondary, bool isAirport, ModeAt modeAt,
+                            uint8_t tertiary = configuredSerial3Protocol())
 {
-    const bool primaryEnabled = primarySerialEnabled(modeAt);
     int8_t rx, tx;
-    resolvePrimarySerialPins(rx, tx, primaryEnabled);
+    resolvePrimarySerialPins(rx, tx, modeAt);
+#if defined(DEBUG_CRSF_NO_OUTPUT)
+    const bool primaryEnabled = false;
+#else
+    const bool primaryEnabled = rx != UNDEF_PIN || tx != UNDEF_PIN;
+#endif
     int8_t otherRx = UNDEF_PIN, otherTx = UNDEF_PIN;
     uint8_t requiredMode = somSerial;
 #if defined(PLATFORM_ESP32)
@@ -150,6 +164,18 @@ inline bool isValidSRXL2Pin(uint8_t port, uint8_t primary, uint8_t secondary, bo
             otherRx = UNDEF_PIN; // These stock cases initialize TX only.
     }
 #endif
+#if defined(HAS_SERIAL3)
+    if (tertiary != PROTOCOL_SERIAL1_OFF)
+    {
+#if defined(CONFIG_IDF_TARGET_ESP32)
+        // Classic ESP32 uses UART2 for SRXL2 TX even when listening on UART0 or UART1.
+        return false;
+#else
+        // PWM pin collisions are checked below. Dedicated Serial3 pins are independent of PWM.
+        if (tx == GPIO_PIN_SERIAL2_TX || tx == GPIO_PIN_SERIAL2_RX) return false;
+#endif
+    }
+#endif
     if (!supportsSRXL2(port, tx, primaryEnabled) || tx == otherRx || tx == otherTx) return false;
     for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ++ch)
         if (GPIO_PIN_PWM_OUTPUTS[ch] == tx && modeAt(ch) != requiredMode) return false;
@@ -157,33 +183,19 @@ inline bool isValidSRXL2Pin(uint8_t port, uint8_t primary, uint8_t secondary, bo
 }
 
 template<typename ModeAt>
-inline bool isValidSRXL2Config(uint8_t primary, uint8_t secondary, bool isAirport, ModeAt modeAt)
+inline bool isValidSRXL2Config(uint8_t primary, uint8_t secondary, bool isAirport, ModeAt modeAt,
+                            uint8_t tertiary = configuredSerial3Protocol())
 {
     if (!isValidSerialProtocolPair(primary, secondary)) return false;
-    if (isSRXL2Selected(0, primary, secondary, false) && !isValidSRXL2Pin(0, primary, secondary, isAirport, modeAt)) return false;
+#if defined(HAS_SERIAL3)
+    if (tertiary > PROTOCOL_SERIAL1_SCORPION_TLM) return false;
+#else
+    if (tertiary != 0) return false;
+#endif
+    if (isSRXL2Selected(0, primary, secondary, false) && !isValidSRXL2Pin(0, primary, secondary, isAirport, modeAt, tertiary)) return false;
 #if defined(PLATFORM_ESP32)
-    if (isSRXL2Selected(1, primary, secondary, false) && !isValidSRXL2Pin(1, primary, secondary, isAirport, modeAt)) return false;
+    if (isSRXL2Selected(1, primary, secondary, false) && !isValidSRXL2Pin(1, primary, secondary, isAirport, modeAt, tertiary)) return false;
 #endif
     return true;
-}
-
-// Preview configureSerialPin's stock GPIO1/3 sibling effect; never change config here.
-template<typename ModeAt>
-inline bool isValidSRXL2PwmChange(uint8_t ch, uint8_t mode, uint8_t primary, uint8_t secondary, bool isAirport, ModeAt modeAt)
-{
-    const int8_t pin = GPIO_PIN_PWM_OUTPUTS[ch];
-    int8_t siblingCh = -1;
-    for (uint8_t candidate = 0; candidate < GPIO_PIN_PWM_OUTPUTS_COUNT; ++candidate)
-        if ((pin == 1 && GPIO_PIN_PWM_OUTPUTS[candidate] == 3) || (pin == 3 && GPIO_PIN_PWM_OUTPUTS[candidate] == 1))
-        {
-            siblingCh = candidate;
-            break;
-        }
-    return isValidSRXL2Config(primary, secondary, isAirport, [=](uint8_t candidate) -> uint8_t {
-        if (candidate == ch) return mode;
-        const uint8_t oldMode = modeAt(candidate);
-        if (candidate != siblingCh) return oldMode;
-        return mode == somSerial ? somSerial : oldMode == somSerial ? som50Hz : oldMode;
-    });
 }
 #endif

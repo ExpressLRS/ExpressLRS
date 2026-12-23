@@ -211,7 +211,7 @@ def check():
     assert names[12:] == ['PROTOCOL_SERIAL1_SCORPION_TLM', 'PROTOCOL_SERIAL1_SRXL2', 'PROTOCOL_SERIAL1_SRXL2_AIR']
     support = (ROOT / "src/include/SRXL2Config.h").read_text()
     support = support.replace("#pragma once", "").replace('#include "common.h"', "")
-    support = support.replace('#include "soc/soc_caps.h"', '')
+    support = support.replace('#include "soc/soc_caps.h"', '').replace('#include "config.h"', '')
     source = (ROOT / "src/src/rx-serial/SerialSRXL2.cpp").read_text()
     busy = source[source.index("#ifndef SRXL2_HARDWARE_RX_BUSY"):
                   source.index("#ifndef SRXL2_MODE_ACTIVE")]
@@ -226,6 +226,13 @@ def check():
 #include <cassert>
 #include <cstdint>
 #include <initializer_list>
+#if defined(TARGET_RX) && (defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S3))
+#define HAS_SERIAL3
+int tertiaryTx = 15;
+#define GPIO_PIN_SERIAL2_TX tertiaryTx
+#define GPIO_PIN_SERIAL2_RX -1
+struct { uint8_t GetSerial2Protocol() const { return 0; } } config;
+#endif
 int txPin = 1;
 int rxPin = 3, secondaryTx = 14, secondaryRx = -1;
 bool noSerialPins = false;
@@ -252,6 +259,7 @@ uint8_t pwmModes[] = {0, 0, 0, 0};
 """
     capability_probe = r"""
 int main() {
+    auto modeAt = [](uint8_t ch) { return pwmModes[ch]; };
     static_assert(PROTOCOL_SRXL2 == 11 && PROTOCOL_SERIAL1_SCORPION_TLM == 12 && PROTOCOL_SERIAL1_SRXL2 == 13, "Protocol IDs changed");
     assert(isValidSerialProtocolPair(11, 0));
 #if defined(PLATFORM_ESP32)
@@ -281,8 +289,8 @@ int main() {
         for (bool unavailable : {false, true}) {
             noSerialPins = unavailable;
             const bool valid = pin >= 0 && pin < 64 && ((uint64_t(SOC_GPIO_VALID_OUTPUT_GPIO_MASK) >> pin) & 1);
-            assert(supportsSRXL2() == (EXPECTED_SUPPORT && valid && !unavailable));
-            assert(supportsSRXL2(0, pin) == supportsSRXL2());
+            assert(supportsSRXL2(modeAt) == (EXPECTED_SUPPORT && valid && !unavailable));
+            assert(supportsSRXL2(0, pin) == supportsSRXL2(modeAt));
             assert(supportsSRXL2(1, pin) == (EXPECTED_SUPPORT && valid));
             assert(!supportsSRXL2(2, pin));
             assert(supportsSRXL2(0, pin, true) == (EXPECTED_SUPPORT && valid));
@@ -291,17 +299,20 @@ int main() {
 #if defined(TARGET_RX)
     txPin = rxPin = -1;
     noSerialPins = true;
-    auto modeAt = [](uint8_t ch) { return pwmModes[ch]; };
-    assert(!primarySerialEnabled(modeAt));
-    pwmModes[0] = pwmModes[1] = somSerial;
-    assert(primarySerialEnabled(modeAt)); // Proposed mapping, even while running serial is off.
     int8_t rx, tx;
-    resolvePrimarySerialPins(rx, tx, primarySerialEnabled(modeAt));
+    resolvePrimarySerialPins(rx, tx, modeAt);
+    assert(tx == -1 && rx == -1);
+    pwmModes[1] = somSerial;
+    resolvePrimarySerialPins(rx, tx, modeAt);
+    assert(tx == -1 && rx == 3);
+    assert(!isValidSRXL2Config(11, 0, false, modeAt));
+    pwmModes[0] = somSerial;
+    resolvePrimarySerialPins(rx, tx, modeAt);
     assert(tx == 1 && rx == 3);
     noSerialPins = false;
-    assert(supportsSRXL2() == bool(EXPECTED_SUPPORT));
+    assert(supportsSRXL2(modeAt) == bool(EXPECTED_SUPPORT));
     rxPin = 3;
-    assert(!supportsSRXL2()); // A fixed RX alone never infers Smart's TX.
+    assert(!supportsSRXL2(modeAt)); // A fixed RX alone never infers Smart's TX.
     assert(!isValidSRXL2Config(11, 0, false, modeAt));
     txPin = 1;
     assert(isValidSRXL2Config(11, 0, false, modeAt) == bool(EXPECTED_SUPPORT));
@@ -316,6 +327,22 @@ int main() {
     assert(isValidSRXL2Config(0, 14, false, modeAt) == bool(EXPECTED_SUPPORT));
     assert(isValidSRXL2Config(0, 13, true, modeAt) == bool(EXPECTED_SUPPORT));
     assert(!isValidSRXL2Config(11, 13, true, modeAt));
+#if defined(HAS_SERIAL3)
+    assert(isValidSRXL2Config(0, 1, false, modeAt, 1));
+    assert(!isValidSRXL2Config(0, 0, false, modeAt, 13));
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    assert(isValidSRXL2Config(0, 14, false, modeAt, 1));
+    tertiaryTx = 14;
+    assert(!isValidSRXL2Config(0, 14, false, modeAt, 1));
+#else
+    assert(!isValidSRXL2Config(0, 14, false, modeAt, 1));
+#endif
+#endif
+    pwmModes[0] = somSerial; pwmModes[1] = somSerial1TX;
+    secondaryTx = -1; pwmModes[2] = som50Hz;
+    assert(isValidSRXL2Config(0, 14, false, modeAt) == bool(EXPECTED_SUPPORT));
+    pwmModes[0] = pwmModes[1] = som50Hz;
+    secondaryTx = 14; pwmModes[2] = somSerial1TX;
     // Fixed fields win independently over the stock last-matching-PWM fallback.
     pwmModes[3] = somSerial1TX;
     resolveSerial1Pins(rx, tx, modeAt);

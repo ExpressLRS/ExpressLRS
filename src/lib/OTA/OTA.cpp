@@ -455,6 +455,10 @@ bool ICACHE_RAM_ATTR UnpackChannelData8ch(OTA_Packet_s const * const otaPktPtr, 
     {
         chDstLow = 0;
         chDstHigh = (ota8->rc.isHighAux) ? 8 : 4;
+        if (ota8->rc.isHighAux)
+        {
+            OtaNumChannels = 12;
+        }
         // For 8ch and 12ch mode, Arm status is placed in CH14/AUX10 just like non-fullres
         channelData[13] = BIT_to_CRSF(isArmed);
     }
@@ -472,6 +476,16 @@ bool ICACHE_RAM_ATTR UnpackChannelData8ch(OTA_Packet_s const * const otaPktPtr, 
 void OtaResetChannelDataComplete()
 {
     OtaChannelDataComplete = false;
+}
+
+/**
+ * @brief True if the current packet mode carries this channel (0-based)
+ * Hybrid/Wide and full res 12ch carry CH1-12, full res 8ch CH1-8, full res 16ch CH1-16
+ */
+bool OtaIsChannelInCurrentMode(uint8_t channel)
+{
+    // Every mode except full res 16ch also puts the arm status in CH14 (AUX10)
+    return channel < OtaNumChannels || channel == 13;
 }
 
 bool ICACHE_RAM_ATTR OtaIsChannelDataComplete(uint32_t const *channelData)

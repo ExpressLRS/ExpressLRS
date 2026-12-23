@@ -29,6 +29,7 @@
 #include "rx-serial/SerialSmartAudio.h"
 #include "rx-serial/SerialDisplayport.h"
 #include "rx-serial/SerialGPS.h"
+#include "rx-serial/SecondarySerial.h"
 
 #include "devAnalogVbat.h"
 #include "devBaro.h"
@@ -79,6 +80,9 @@ device_affinity_t ui_devices[] = {
   {&Serial0_device, 1},
 #if defined(PLATFORM_ESP32)
   {&Serial1_device, 1},
+#if defined(HAS_SERIAL3)
+  {&Serial2_device, 1},
+#endif
   {&SerialUpdate_device, 1},
 #endif
   {&LED_device, 0},
@@ -119,23 +123,12 @@ uint32_t serialBaud;
 /* SERIAL_PROTOCOL_TX is used by CRSF output */
 #define SERIAL_PROTOCOL_TX Serial
 
-#if defined(PLATFORM_ESP32)
-    #define SERIAL1_PROTOCOL_TX Serial1
-
-    // SBUS driver needs to distinguish stream for SBUS/DJI protocol
-    const Stream *serial_protocol_tx = &(SERIAL_PROTOCOL_TX);
-    const Stream *serial1_protocol_tx = &(SERIAL1_PROTOCOL_TX);
-
-    SerialIO *serial1IO = nullptr;
-#endif
-
 SerialIO *serialIO = nullptr;
 // serialIO when it is a SerialMavlink, else nullptr. The TX can switch the protocol to MAVLink on a
 // receiver with no serial port (serialIO is then a SerialNOOP), so casting serialIO is not safe
 static SerialMavlink *serialMavlink = nullptr;
 
 #define SERIAL_PROTOCOL_RX Serial
-#define SERIAL1_PROTOCOL_RX Serial1
 
 StubbornSender DataDlSender;
 uint8_t DataDlBuffer[CRSF_MAX_PACKET_LEN];
@@ -1289,6 +1282,81 @@ void DataUlReceiveComplete()
     DataUlReceiver.Unlock();
 }
 
+/**
+ * @brief Pins for the primary Serial: the target's own serial pins, or else the UART0 pins among the
+ * outputs that are set to Serial. Either of those can be on its own, so a protocol that only needs
+ * one direction leaves the other pin free as an output.
+ */
+static void getSerialPins(int8_t &rxPin, int8_t &txPin)
+{
+    rxPin = GPIO_PIN_RCSIGNAL_RX;
+    txPin = GPIO_PIN_RCSIGNAL_TX;
+    if (rxPin != UNDEF_PIN || txPin != UNDEF_PIN || !OPT_HAS_SERVO_OUTPUT)
+    {
+        return;
+    }
+
+    for (int ch = 0 ; ch < GPIO_PIN_PWM_OUTPUTS_COUNT ; ch++)
+    {
+        if (config.GetPwmChannel(ch)->getMode() != somSerial)
+        {
+            continue;
+        }
+        if (GPIO_PIN_PWM_OUTPUTS[ch] == U0RXD_GPIO_NUM)
+        {
+            rxPin = U0RXD_GPIO_NUM;
+        }
+        else if (GPIO_PIN_PWM_OUTPUTS[ch] == U0TXD_GPIO_NUM)
+        {
+            txPin = U0TXD_GPIO_NUM;
+        }
+    }
+
+#if defined(DEBUG_LOG) || defined(DEBUG_RCVR_LINKSTATS)
+    // Logging needs the TX pin, and the outputs leave both UART0 pins alone in debug builds
+    if (rxPin != UNDEF_PIN || txPin != UNDEF_PIN)
+    {
+        rxPin = U0RXD_GPIO_NUM;
+        txPin = U0TXD_GPIO_NUM;
+    }
+#endif
+}
+
+/**
+ * @brief True if the primary Serial has the pins the configured protocol needs
+ */
+static bool serialHasRequiredPins(int8_t rxPin, int8_t txPin)
+{
+    if (firmwareOptions.is_airport)
+    {
+        return rxPin != UNDEF_PIN || txPin != UNDEF_PIN;
+    }
+
+    switch (config.GetSerialProtocol())
+    {
+        case PROTOCOL_CRSF:
+        case PROTOCOL_INVERTED_CRSF:
+        case PROTOCOL_MAVLINK:
+            // Bidirectional, but either direction alone is still useful
+            return rxPin != UNDEF_PIN || txPin != UNDEF_PIN;
+        case PROTOCOL_GPS:
+        case PROTOCOL_SCORPION_TLM:
+            // RX is required. GPS also uses TX when there is one, to configure the module.
+            return rxPin != UNDEF_PIN;
+        case PROTOCOL_HOTT_TLM:
+#if defined(PLATFORM_ESP32)
+            // Half-duplex on the TX pin
+            return txPin != UNDEF_PIN;
+#else
+            // No pin switching on the ESP8266, TX and RX are joined externally
+            return rxPin != UNDEF_PIN && txPin != UNDEF_PIN;
+#endif
+        default:
+            // Transmit only (SBUS, SUMD, DisplayPort)
+            return txPin != UNDEF_PIN;
+    }
+}
+
 static void updatePwmSerialDefined()
 {
     // If serial is not already defined, then see if there is serial pin configured in the PWM configuration.
@@ -1298,7 +1366,7 @@ static void updatePwmSerialDefined()
     {
         for (int i = 0 ; i < GPIO_PIN_PWM_OUTPUTS_COUNT ; i++)
         {
-            eServoOutputMode pinMode = (eServoOutputMode)config.GetPwmChannel(i)->val.mode;
+            eServoOutputMode pinMode = config.GetPwmChannel(i)->getMode();
             if (pinMode == somSerial)
             {
                 pwmSerialDefined = true;
@@ -1316,38 +1384,18 @@ static void setupSerial()
 	bool sumdSerialOutput = false;
     bool mavlinkSerialOutput = false;
     bool hottTlmSerial = false;
-    const bool smartSerial = isSRXL2Selected(0, config.GetSerialProtocol(), 0, firmwareOptions.is_airport);
 
-    if (smartSerial && (!supportsSRXL2()
-#if defined(PLATFORM_ESP32)
-        || !isValidSRXL2Pin(0, config.GetSerialProtocol(), config.GetSerial1Protocol(), firmwareOptions.is_airport,
-            [](uint8_t ch) { return config.GetPwmChannel(ch)->val.mode; })
-#endif
-        ))
-    {
-        serialIO = new SerialNOOP();
-        BackpackOrLogStrm = new NullStream();
-        return;
-    }
+    int8_t serialRxPin;
+    int8_t serialTxPin;
+    getSerialPins(serialRxPin, serialTxPin);
 
-#if defined(PLATFORM_ESP32)
-    // SRXL2 owns UART startup so the stock Serial.begin must not drive its shared wire.
-    if (smartSerial)
+    const bool noSerialPins = serialRxPin == UNDEF_PIN && serialTxPin == UNDEF_PIN;
+    if (OPT_CRSF_RCVR_NO_SERIAL || noSerialPins || !serialHasRequiredPins(serialRxPin, serialTxPin))
     {
-#if defined(ARDUINO_CORE_INVERT_FIX)
-        uart_set_line_inverse(0, UART_SIGNAL_INV_DISABLE);
-#endif
-        serialBaud = 115200;
-        int8_t rxPin, txPin;
-        resolvePrimarySerialPins(rxPin, txPin, !OPT_CRSF_RCVR_NO_SERIAL);
-        serialIO = new SerialSRXL2(&SERIAL_PROTOCOL_TX, &SERIAL_PROTOCOL_RX, txPin, 0);
-        BackpackOrLogStrm = new NullStream();
-        return;
-    }
-#endif
-
-    if (OPT_CRSF_RCVR_NO_SERIAL)
-    {
+        if (!OPT_CRSF_RCVR_NO_SERIAL && !noSerialPins)
+        {
+            DBGLN("Serial protocol %u set without its Serial pin", (unsigned)config.GetSerialProtocol());
+        }
         // For PWM receivers with no serial pins defined, only turn on the Serial port if logging is on
         #if defined(DEBUG_LOG) || defined(DEBUG_RCVR_LINKSTATS)
         #if defined(PLATFORM_ESP32_S3) && !defined(ESP32_S3_USB_JTAG_ENABLED)
@@ -1361,6 +1409,25 @@ static void setupSerial()
         #else
         BackpackOrLogStrm = new NullStream();
         #endif
+        serialIO = new SerialNOOP();
+        return;
+    }
+    if (isSRXL2Selected(0, config.GetSerialProtocol(), 0, firmwareOptions.is_airport))
+    {
+        BackpackOrLogStrm = new NullStream();
+#if defined(PLATFORM_ESP32)
+        if (isValidSRXL2Pin(0, config.GetSerialProtocol(), config.GetSerial1Protocol(), firmwareOptions.is_airport,
+                [](uint8_t ch) { return config.GetPwmChannel(ch)->getMode(); }))
+        {
+            // SRXL2 owns UART startup so Serial.begin must not drive its shared wire.
+#if defined(ARDUINO_CORE_INVERT_FIX)
+            uart_set_line_inverse(0, UART_SIGNAL_INV_DISABLE);
+#endif
+            serialBaud = 115200;
+            serialIO = new SerialSRXL2(&SERIAL_PROTOCOL_TX, &SERIAL_PROTOCOL_RX, serialTxPin, 0);
+            return;
+        }
+#endif
         serialIO = new SerialNOOP();
         return;
     }
@@ -1414,7 +1481,16 @@ static void setupSerial()
         serialConfig = SERIAL_8N2;
     }
 
-    SerialMode mode = (sbusSerialOutput || sumdSerialOutput)  ? SERIAL_TX_ONLY : SERIAL_FULL;
+    // Only claim the pins that are in use, the other one can be an output
+    SerialMode mode = SERIAL_FULL;
+    if (sbusSerialOutput || sumdSerialOutput || serialRxPin == UNDEF_PIN)
+    {
+        mode = SERIAL_TX_ONLY;
+    }
+    else if (serialTxPin == UNDEF_PIN)
+    {
+        mode = SERIAL_RX_ONLY;
+    }
     Serial.begin(serialBaud, serialConfig, mode, -1, invert);
 #elif defined(PLATFORM_ESP32)
     uint32_t serialConfig = SERIAL_8N1;
@@ -1437,7 +1513,9 @@ static void setupSerial()
     #endif
     // ARDUINO_CORE_INVERT_FIX PT2 end
 
-    Serial.begin(serialBaud, serialConfig, GPIO_PIN_RCSIGNAL_RX, GPIO_PIN_RCSIGNAL_TX, invert);
+    // Only one pin may be set, then only that one is claimed (the core only falls back to its default
+    // pins when both are undefined, which getSerialPins() and the check above rule out)
+    Serial.begin(serialBaud, serialConfig, serialRxPin, serialTxPin, invert);
 #endif
 
     if (firmwareOptions.is_airport)
@@ -1446,7 +1524,7 @@ static void setupSerial()
     }
     else if (sbusSerialOutput)
     {
-        serialIO = new SerialSBUS(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialIO = new SerialSBUS(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX, config.GetSerialProtocol() == PROTOCOL_DJI_RS_PRO);
     }
     else if (sumdSerialOutput)
     {
@@ -1463,13 +1541,14 @@ static void setupSerial()
     }
     else if (config.GetSerialProtocol() == PROTOCOL_GPS)
     {
-        // Serial(0) is always assigned in a way that it uses two pins, only Serial1 is allowed to not have both RX/TX
-        const int8_t gpsTxPin = (GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN) ? U0TXD_GPIO_NUM : GPIO_PIN_RCSIGNAL_TX;
-        serialIO = new SerialGPS(SERIAL_PROTOCOL_RX, gpsTxPin);
+        // Without a TX pin the GPS can be read but not configured
+        serialIO = new SerialGPS(SERIAL_PROTOCOL_RX, serialTxPin);
     }
     else if (hottTlmSerial)
     {
-        serialIO = new SerialHoTT_TLM(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        // Half-duplex on the UART0 TX pin (ESP32)
+        const int8_t hottPin = (GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN) ? U0TXD_GPIO_NUM : GPIO_PIN_RCSIGNAL_TX;
+        serialIO = new SerialHoTT_TLM(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX, hottPin, 0);
     }
     else if (config.GetSerialProtocol() == PROTOCOL_SCORPION_TLM)
     {
@@ -1492,147 +1571,6 @@ static void setupSerial()
 #endif
 }
 
-#if defined(PLATFORM_ESP32)
-static void serial1Shutdown()
-{
-    if(serial1IO != nullptr)
-    {
-        Serial1.end();
-        delete serial1IO;
-        serial1IO = nullptr;
-    }
-}
-
-static void setupSerial1()
-{
-    //
-    // init secondary serial and protocol
-    //
-    int8_t serial1RXpin = GPIO_PIN_SERIAL1_RX;
-
-    if (serial1RXpin == UNDEF_PIN)
-    {
-        for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ch++)
-        {
-            if (config.GetPwmChannel(ch)->val.mode == somSerial1RX)
-                serial1RXpin = GPIO_PIN_PWM_OUTPUTS[ch];
-        }
-    }
-
-    int8_t serial1TXpin = GPIO_PIN_SERIAL1_TX;
-
-    if (serial1TXpin == UNDEF_PIN)
-    {
-        for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ch++)
-        {
-            if (config.GetPwmChannel(ch)->val.mode == somSerial1TX)
-                serial1TXpin = GPIO_PIN_PWM_OUTPUTS[ch];
-        }
-    }
-
-    // Do not start a protocol without the pin it needs. Serial1.begin() with both pins negative makes
-    // the ESP32 core use its default UART1 pins, which are radio or PA pins on some targets
-    // (e.g. ER12/ER16: GPIO15/16 are the radio MISO/MOSI), and the half-duplex protocols fall back
-    // to the Serial (UART0) TX pin when they get no Serial2 TX pin.
-    const eSerial1Protocol protocol = config.GetSerial1Protocol();
-    bool hasRequiredPins;
-    switch (protocol)
-    {
-        case PROTOCOL_SERIAL1_OFF:
-            hasRequiredPins = true;
-            break;
-        case PROTOCOL_SERIAL1_CRSF:
-        case PROTOCOL_SERIAL1_INVERTED_CRSF:
-            // Bidirectional, but either direction alone is still useful
-            hasRequiredPins = serial1TXpin != UNDEF_PIN || serial1RXpin != UNDEF_PIN;
-            break;
-        case PROTOCOL_SERIAL1_GPS:
-        case PROTOCOL_SERIAL1_SCORPION_TLM:
-            // RX is required. GPS also uses TX when assigned, to configure the module (UBX, baud, rate),
-            // but detects baud rate and NMEA/UBX by listening alone. Scorpion only receives.
-            hasRequiredPins = serial1RXpin != UNDEF_PIN;
-            break;
-        default:
-            // Transmit only (SBUS, SUMD, DisplayPort) or half-duplex on the TX pin (HoTT, Tramp, SmartAudio)
-            hasRequiredPins = serial1TXpin != UNDEF_PIN;
-            break;
-    }
-    if (!hasRequiredPins)
-    {
-        DBGLN("Serial2 protocol %u set without its Serial2 pin", (unsigned)protocol);
-        return;
-    }
-
-    switch(protocol)
-    {
-        case PROTOCOL_SERIAL1_OFF:
-            break;
-        case PROTOCOL_SERIAL1_CRSF:
-            Serial1.begin(firmwareOptions.uart_baud, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
-            serial1IO = new SerialCRSF(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
-            break;
-        case PROTOCOL_SERIAL1_INVERTED_CRSF:
-            Serial1.begin(firmwareOptions.uart_baud, SERIAL_8N1, serial1RXpin, serial1TXpin, true);
-            serial1IO = new SerialCRSF(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
-            break;
-        case PROTOCOL_SERIAL1_SBUS:
-        case PROTOCOL_SERIAL1_DJI_RS_PRO:
-            Serial1.begin(100000, SERIAL_8E2, UNDEF_PIN, serial1TXpin, true);
-            serial1IO = new SerialSBUS(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
-            break;
-        case PROTOCOL_SERIAL1_INVERTED_SBUS:
-            Serial1.begin(100000, SERIAL_8E2, UNDEF_PIN, serial1TXpin, false);
-            serial1IO = new SerialSBUS(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
-            break;
-        case PROTOCOL_SERIAL1_SUMD:
-            Serial1.begin(115200, SERIAL_8N1, UNDEF_PIN, serial1TXpin, false);
-            serial1IO = new SerialSUMD(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
-            break;
-        case PROTOCOL_SERIAL1_HOTT_TLM:
-            Serial1.begin(19200, SERIAL_8N2, serial1RXpin, serial1TXpin, false);
-            serial1IO = new SerialHoTT_TLM(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX, serial1TXpin);
-            break;
-        case PROTOCOL_SERIAL1_TRAMP:
-            Serial1.begin(9600, SERIAL_8N1, UNDEF_PIN, serial1TXpin, false);
-            serial1IO = new SerialTramp(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX, serial1TXpin);
-            break;
-        case PROTOCOL_SERIAL1_SMARTAUDIO:
-            Serial1.begin(4800, SERIAL_8N2, UNDEF_PIN, serial1TXpin, false);
-            serial1IO = new SerialSmartAudio(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX, serial1TXpin);
-            break;
-        case PROTOCOL_SERIAL1_MSP_DISPLAYPORT:
-            Serial1.begin(115200, SERIAL_8N1, UNDEF_PIN, serial1TXpin, false);
-            serial1IO = new SerialDisplayport(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
-            break;
-        case PROTOCOL_SERIAL1_GPS:
-            // Without a TX pin (or with it shared with RX) the GPS can be read but not configured
-            Serial1.begin(115200, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
-            serial1IO = new SerialGPS(SERIAL1_PROTOCOL_TX, serial1TXpin == serial1RXpin ? UNDEF_PIN : serial1TXpin);
-            break;
-        case PROTOCOL_SERIAL1_SCORPION_TLM:
-            Serial1.begin(38400, SERIAL_8N1, serial1RXpin, serial1TXpin, false);
-            serial1IO = new SerialScorpion_TLM(SERIAL1_PROTOCOL_TX, SERIAL1_PROTOCOL_RX);
-            break;
-        case PROTOCOL_SERIAL1_SRXL2:
-        case PROTOCOL_SERIAL1_SRXL2_AIR:
-            if (!isSRXL2Selected(0, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport) &&
-                isValidSRXL2Pin(1, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport,
-                    [](uint8_t ch) { return config.GetPwmChannel(ch)->val.mode; }))
-                serial1IO = new SerialSRXL2(&SERIAL1_PROTOCOL_TX, &SERIAL1_PROTOCOL_RX, serial1TXpin, 1);
-            break;
-    }
-}
-
-void reconfigureSerial1()
-{
-    serial1Shutdown();
-    setupSerial1();
-}
-#else
-    void setupSerial1() {};
-    void reconfigureSerial1() {};
-#endif
-
 static void serialShutdown()
 {
     BackpackOrLogStrm = new NullStream();
@@ -1653,7 +1591,7 @@ void reconfigureSerial()
     // The primary reconfigures first, so release an outgoing Serial2 SRXL2 driver before moving it.
     if (!isSRXL2Selected(1, 0, secondary, false) && SerialSRXL2::ownsPort(1) &&
         isSRXL2Selected(0, config.GetSerialProtocol(), secondary, firmwareOptions.is_airport))
-        serial1Shutdown();
+        serial1Port.shutdown();
 #endif
     setupSerial();
 }
@@ -2165,7 +2103,12 @@ void setup()
         crsfRouter.addEndpoint(&crsfReceiver);
         crsfRouter.addConnector(&otaConnector);
         setupSerial();
-        setupSerial1();
+#if defined(PLATFORM_ESP32)
+        serial1Port.setup();
+#if defined(HAS_SERIAL3)
+        serial2Port.setup();
+#endif
+#endif
 
         devicesRegister(ui_devices, ARRAY_SIZE(ui_devices));
         devicesInit();

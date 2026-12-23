@@ -32,11 +32,13 @@ def check():
     support = support.replace('#pragma once', '').replace('#include "common.h"', '').replace('#include "soc/soc_caps.h"', '')
     http = block(wifi[wifi.index('static void JsonUidToConfig'):], 'static void UpdateConfiguration')
     lua_helpers = '\n'.join(block(lua, token) for token in [
-        'static uint8_t sanitizePwmMode', 'static void configureSerialPin', 'static void luaparamMappingOutputMode'
+        'static uint8_t sanitizePwmMode', 'static void luaparamMappingOutputMode'
     ] if token in lua)
-    callbacks = '\n'.join(block(lua, f'registerParameter(&{name},') + ');' for name in ['luaSerialProtocol', 'luaSerial1Protocol'])
+    callbacks = '\n'.join(block(lua, f'registerParameter(&{name},') + ');' for name in ['luaSerialProtocol', 'luaSerial1Protocol', 'luaSerial2Protocol'])
     selections = '\n'.join(block(lua, f'static selectionParameter {name} =') + ';'
-                           for name in ['luaSerialProtocol', 'luaSerial1Protocol'])
+                           for name in ['luaSerialProtocol', 'luaSerial1Protocol', 'luaSerial2Protocol'])
+    selections = re.search(r'^#define SERIAL1_PROTOCOL_OPTIONS .*$', lua, re.M).group() + '\n' + selections
+    support = support.replace('#include "config.h"', '')
     capability = re.search(r'#if defined\(PLATFORM_ESP32\)\s*(settings\["has_serial1_pins"\].*?)#endif', wifi, re.S).group(1)
     boundary = r'''
 #include <cassert>
@@ -51,6 +53,7 @@ def check():
 #define TARGET_RX
 #define PLATFORM_ESP32
 #define CONFIG_IDF_TARGET_ESP32
+#define HAS_SERIAL3
 #define SOC_GPIO_VALID_OUTPUT_GPIO_MASK 0xFFFFFFFFULL
 #define UNDEF_PIN -1
 #define U0TXD_GPIO_NUM 1
@@ -85,12 +88,14 @@ struct AsyncWebServerRequest {
     fake_config = r'''
 struct Config {
     eSerialProtocol primary = PROTOCOL_CRSF;
-    eSerial1Protocol secondary = PROTOCOL_SERIAL1_OFF;
+    eSerial1Protocol secondary = PROTOCOL_SERIAL1_OFF, tertiary = PROTOCOL_SERIAL1_OFF;
     rx_config_pwm_t channels[4] = {};
     uint8_t uid[UID_LEN] = {}, model = 7;
     unsigned writes = 0, commits = 0;
     eSerialProtocol GetSerialProtocol() const { return primary; }
     eSerial1Protocol GetSerial1Protocol() const { return secondary; }
+    eSerial1Protocol GetSerial2Protocol() const { return tertiary; }
+    void SetSerial2Protocol(eSerial1Protocol value) { tertiary = value; ++writes; }
     const rx_config_pwm_t *GetPwmChannel(uint8_t ch) const { assert(ch < 4); return &channels[ch]; }
     void SetSerialProtocol(eSerialProtocol value) { primary = value; ++writes; }
     void SetSerial1Protocol(eSerial1Protocol value) { secondary = value; ++writes; }
@@ -109,10 +114,11 @@ struct selectionParameter { propertiesCommon common; uint8_t value; const char *
 struct { struct { struct { uint8_t value = 1; } u; } properties; } luaMappingChannelOut;
 selectionParameter luaMappingOutputMode = {};
 void commitConfig() { config.Commit(); }
-std::function<void(propertiesCommon *, uint8_t)> changePrimary, changeSecondary;
+std::function<void(propertiesCommon *, uint8_t)> changePrimary, changeSecondary, changeTertiary;
 void registerParameter(selectionParameter *parameter, std::function<void(propertiesCommon *, uint8_t)> callback) {
     if (!strcmp(parameter->common.name, "Protocol")) changePrimary = callback;
-    else changeSecondary = callback;
+    else if (!strcmp(parameter->common.name, "Protocol2")) changeSecondary = callback;
+    else changeTertiary = callback;
 }
 '''
     probe = r'''
@@ -188,6 +194,19 @@ static void checkHttp() {
     submit(proposal, 200); assert(config.primary == PROTOCOL_SRXL2_AIR);
     proposal["serial-protocol"] = 0; proposal["serial1-protocol"] = 14;
     submit(proposal, 200); assert(config.secondary == PROTOCOL_SERIAL1_SRXL2_AIR);
+    reset();
+    proposal["serial2-protocol"] = 1;
+    submit(proposal, 400); // Classic ESP32 needs UART2 for Smart TX.
+    assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF);
+    proposal["serial1-protocol"] = 0;
+    for (int invalid : {13, 14, 257}) {
+        proposal["serial2-protocol"] = invalid;
+        submit(proposal, 400);
+        assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_OFF);
+    }
+    proposal["serial2-protocol"] = 1;
+    submit(proposal, 200);
+    assert(config.tertiary == PROTOCOL_SERIAL1_CRSF);
     reset(); firmwareOptions.is_airport = true;
     proposal.clear(); proposal["serial-protocol"] = 0; proposal["serial1-protocol"] = 13;
     submit(proposal, 200); // Current WebUI stores primary CRSF when selecting AirPort.
@@ -241,19 +260,29 @@ static void checkLua() {
     reset(); config.primary = PROTOCOL_SRXL2;
     luaMappingChannelOut.properties.u.value = 2; // Primary RX GPIO3.
     luaMappingOutputMode.value = somSerial;
-    const uint32_t tx = config.channels[0].raw, rx = config.channels[1].raw;
+    luaparamMappingOutputMode(nullptr, som50Hz);
+    assert(config.channels[0].getMode() == somSerial && config.channels[1].getMode() == som50Hz);
+    config.writes = 0;
+    luaMappingChannelOut.properties.u.value = 1; // Releasing TX is still forbidden.
     luaparamMappingOutputMode(nullptr, som50Hz);
     assertUnchanged(PROTOCOL_SRXL2, PROTOCOL_SERIAL1_OFF);
-    assert(config.channels[0].raw == tx && config.channels[1].raw == rx && luaMappingOutputMode.value == somSerial);
+    changeTertiary(&luaSerial2Protocol.common, 1);
+    assertUnchanged(PROTOCOL_SRXL2, PROTOCOL_SERIAL1_OFF);
+    assert(config.tertiary == PROTOCOL_SERIAL1_OFF);
     reset(); config.secondary = PROTOCOL_SERIAL1_SRXL2;
     luaMappingChannelOut.properties.u.value = 3;
     luaparamMappingOutputMode(nullptr, som50Hz);
     assertUnchanged(PROTOCOL_CRSF, PROTOCOL_SERIAL1_SRXL2);
     assert(config.channels[2].val.mode == somSerial1TX);
     reset(); luaMappingChannelOut.properties.u.value = 2;
-    luaparamMappingOutputMode(nullptr, som50Hz);
-    assert(config.channels[0].val.mode == som50Hz && config.channels[1].val.mode == som50Hz);
-    std::puts("Lua: rejection/refresh, sequential moves, and indirect sibling-mode rejection passed");
+    luaparamMappingOutputMode(nullptr, somSerial2TX);
+    assert(config.channels[0].getMode() == somSerial && config.channels[1].getMode() == somSerial2TX);
+    changeTertiary(&luaSerial2Protocol.common, 13);
+    assert(config.tertiary == PROTOCOL_SERIAL1_OFF);
+    changeTertiary(&luaSerial2Protocol.common, 1);
+    changePrimary(&luaSerialProtocol.common, 12);
+    assert(config.tertiary == PROTOCOL_SERIAL1_CRSF && config.primary == PROTOCOL_CRSF);
+    std::puts("Lua: independent PWM pins, Serial3 mode bit and UART2 ownership passed");
 }
 static void checkVisibility() {
     reset(); pinCount = 0;
@@ -261,6 +290,7 @@ static void checkVisibility() {
     exportSecondary(document["config"].to<JsonObject>(), document["settings"].to<JsonObject>());
     assert(document["config"]["serial1-protocol"].is<uint8_t>());
     assert(document["settings"]["has_serial1_pins"] == true); // Fixed TX-only, no primary capability gate.
+    assert(!strstr(luaSerial2Protocol.options, "SRXL2"));
     std::string options(luaSerial1Protocol.options);
     assert(std::count(options.begin(), options.end(), ';') == 14);
     assert(options.substr(options.rfind(';') + 1) == "SRXL2 Air");
@@ -283,7 +313,7 @@ int main(int argc, char **argv) {
     with tempfile.TemporaryDirectory(prefix='elrs-srxl2-config-') as directory:
         cpp = Path(directory) / 'config.cpp'
         executable = Path(directory) / 'config.exe'
-        cpp.write_text(boundary + enums + pwm + support + fake_config + selections
+        cpp.write_text(boundary + enums + pwm + fake_config + support + selections
                        + block(wifi, 'static void JsonUidToConfig') + http + lua_helpers
                        + '\nstatic void registerProtocols() {\n' + callbacks + '\n}\n'
                        + '\nstatic void exportSecondary(JsonObject cfg, JsonObject settings) {\n' + capability + '\n}\n' + probe)
