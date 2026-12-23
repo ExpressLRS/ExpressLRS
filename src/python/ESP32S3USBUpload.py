@@ -13,9 +13,21 @@ TINYUSB_PIDS = (0x0001, 0x0002)
 BOOTLOADER_PID = 0x1001
 
 
-def find_port(pid):
-    return next((port for port in comports()
-                 if port.vid == 0x303A and port.pid == pid), None)
+def port_identity(port):
+    return (port.serial_number, port.location, port.hwid)
+
+
+def bootloader_ports():
+    return [port for port in comports()
+            if port.vid == 0x303A and port.pid == BOOTLOADER_PID]
+
+
+def set_option(flags, option, value):
+    if option in flags:
+        index = flags.index(option)
+        flags[index:index + 2] = [option, value]
+    else:
+        flags.extend([option, value])
 
 
 def prepare_upload(source, target, env):
@@ -25,39 +37,43 @@ def prepare_upload(source, target, env):
     selected = next((port for port in comports()
                      if port.device.lower() == upload_port.lower()), None)
 
-    # PID 1001 is either the active HWCDC port or the ROM bootloader. In both
-    # cases esptool's existing USB Serial/JTAG reset handling is correct.
+    # HWCDC, ROM bootloader, older firmware, and unrelated ports use esptool directly.
     if not selected or selected.vid != 0x303A or selected.pid not in TINYUSB_PIDS:
         return
 
+    # Snapshot existing bootloaders so another connected ESP32-S3 is not selected.
+    existing = {port_identity(port) for port in bootloader_ports()}
+
+    # Opening TinyUSB CDC at 1200 baud requests a reboot into the ROM bootloader.
     print("Resetting %s into the USB bootloader" % upload_port)
     try:
         serial.Serial(upload_port, baudrate=1200).close()
     except serial.SerialException:
         pass
 
+    # Select the one new bootloader port once Windows/macOS/Linux has made it usable.
     deadline = time.monotonic() + 15
     bootloader_port = None
     while time.monotonic() < deadline:
-        bootloader_port = find_port(BOOTLOADER_PID)
-        if bootloader_port:
+        candidates = [port for port in bootloader_ports()
+                      if port_identity(port) not in existing]
+        if len(candidates) == 1:
             try:
-                serial.Serial(bootloader_port.device, baudrate=115200,
+                serial.Serial(candidates[0].device, baudrate=115200,
                               timeout=0.1).close()
+                bootloader_port = candidates[0]
                 break
             except serial.SerialException:
-                bootloader_port = None
+                pass
         time.sleep(0.1)
 
     if not bootloader_port:
         raise RuntimeError("USB bootloader port did not become ready")
 
+    # Keep the ROM bootloader in place, then reboot into the flashed application.
     flags = list(env.get("UPLOADERFLAGS", []))
-    if "--before" in flags:
-        index = flags.index("--before")
-        flags[index:index + 2] = ["--before", "no_reset"]
-    else:
-        flags.extend(["--before", "no_reset"])
+    set_option(flags, "--before", "no_reset")
+    set_option(flags, "--after", "hard_reset")
 
     print("Uploading through %s" % bootloader_port.device)
     env.Replace(UPLOAD_PORT=bootloader_port.device, UPLOADERFLAGS=flags)
