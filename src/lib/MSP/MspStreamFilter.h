@@ -12,6 +12,9 @@
  *
  * Bytes that may be the start of an MSP packet are held back. They are dropped once the packet is complete
  * and its CRC matches; otherwise they are passed on unchanged and in order.
+ *
+ * MAVLink messages are passed on whole and without delay. Their payload can carry MSP (e.g. SERIAL_CONTROL
+ * or TUNNEL), which must not be taken for a packet from the backpack.
  */
 class MspStreamFilter
 {
@@ -19,6 +22,7 @@ public:
     static constexpr uint16_t HEADER_LEN = 8;   // '$' 'X' type flags function(2) size(2)
     static constexpr uint16_t MAX_PAYLOAD = 64; // MSP_PORT_INBUF_SIZE, larger packets are not ours
     static constexpr uint16_t MAX_HELD = HEADER_LEN + MAX_PAYLOAD + 1;
+    static constexpr uint32_t IDLE_MS = 10;     // packets are sent in one go, a longer gap ends them
 
     /// @brief Number of bytes held back, these may still be passed on by a later call
     uint16_t held() const { return count; }
@@ -33,10 +37,9 @@ public:
     {
         uint16_t outLen = 0;
         buf[count++] = c;
-        // Not a packet after all: pass on the first byte and look for a packet start in the rest
         while (count > 0)
         {
-            const match_e match = check();
+            const match_e match = mavlinkMagic ? NONE : check();
             if (match == PARTIAL)
                 break;
             if (match == COMPLETE)
@@ -47,19 +50,57 @@ public:
                 memmove(buf, buf + total, count);
                 continue;
             }
+            // Not an MSP packet: pass on the first byte and look for a packet start in the rest
+            trackMavlink(buf[0]);
             out[outLen++] = buf[0];
             memmove(buf, buf + 1, --count);
         }
         return outLen;
     }
 
-    /// @brief Pass on everything held back, for when the rest of a packet did not arrive
+    /// @brief Pass on everything held back and start afresh, for when the rest of a packet did not arrive
     uint16_t flush(uint8_t *out)
     {
         const uint16_t outLen = count;
         memcpy(out, buf, count);
         count = 0;
+        mavlinkMagic = 0;
         return outLen;
+    }
+
+    /// @brief Number of bytes that can be read and given to `push`, held back bytes may also have to go into the FIFO
+    template <class Fifo>
+    uint16_t room(const Fifo &fifo) const
+    {
+        const uint16_t fifoFree = fifo.free();
+        return fifoFree > count ? fifoFree - count : 0;
+    }
+
+    /// @brief Push all bytes that are not part of an MSP packet to the FIFO
+    template <class Fifo>
+    void push(Fifo &fifo, const uint8_t *data, const uint16_t size, const uint32_t now)
+    {
+        uint8_t out[MAX_HELD];
+        for (uint16_t i = 0; i < size; ++i)
+        {
+            const uint16_t len = process(data[i], out);
+            if (len)
+                fifo.atomicPushBytes(out, len);
+        }
+        lastPushMs = now;
+    }
+
+    /// @brief Call when there is nothing to read. A packet that was cut off ends here
+    template <class Fifo>
+    void idle(Fifo &fifo, const uint32_t now)
+    {
+        if (now - lastPushMs > IDLE_MS && count <= fifo.free())
+        {
+            uint8_t out[MAX_HELD];
+            const uint16_t len = flush(out);
+            if (len)
+                fifo.atomicPushBytes(out, len);
+        }
     }
 
 private:
@@ -67,6 +108,31 @@ private:
 
     uint8_t buf[MAX_HELD];
     uint16_t count = 0;
+    uint32_t lastPushMs = 0;
+
+    uint8_t mavlinkMagic = 0;   // 0 when not inside a MAVLink message
+    uint16_t mavlinkPos = 0;
+    uint16_t mavlinkLen = 0;
+
+    /// @brief Follow the bytes passed on to know where MAVLink messages start and end
+    void trackMavlink(const uint8_t c)
+    {
+        if (mavlinkMagic == 0)
+        {
+            if (c == 0xFD || c == 0xFE) // MAVLink 2, MAVLink 1
+            {
+                mavlinkMagic = c;
+                mavlinkPos = 1;
+            }
+            return;
+        }
+        if (mavlinkPos == 1)
+            mavlinkLen = c + (mavlinkMagic == 0xFD ? 12 : 8);   // payload + header and checksum
+        else if (mavlinkPos == 2 && mavlinkMagic == 0xFD && (c & 0x01))
+            mavlinkLen += 13;                                   // signature
+        if (++mavlinkPos == mavlinkLen)
+            mavlinkMagic = 0;
+    }
 
     static uint8_t crc8(uint8_t crc, const uint8_t c)
     {
