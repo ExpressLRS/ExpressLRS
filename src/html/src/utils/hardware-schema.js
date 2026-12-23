@@ -37,6 +37,24 @@ const HARDWARE_SCHEMA = [
             },
         ]
     },
+    {
+        title: 'Serial3 Pins', rows: [
+            {
+                id: 'serial2_rx',
+                label: 'RX pin',
+                type: 'uint',
+                icon: 'input',
+                desc: 'Serial3 RX - ESP32 and ESP32-S3 targets only (not ESP32-C3)'
+            },
+            {
+                id: 'serial2_tx',
+                label: 'TX pin',
+                type: 'uint',
+                icon: 'output',
+                desc: 'Serial3 TX - ESP32 and ESP32-S3 targets only (not ESP32-C3)'
+            },
+        ]
+    },
     /* /FEATURE: NOT IS_8285 */
 
     {
