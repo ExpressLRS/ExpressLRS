@@ -35,6 +35,7 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #include "CRSFParser.h"
 #include "CRSFRouter.h"
 #include "MAVLink.h"
+#include "MspStreamFilter.h"
 #include "TXModuleEndpoint.h"
 #include "TXOTAConnector.h"
 #include "TXUSBConnector.h"
@@ -54,6 +55,11 @@ FIFO<AP_MAX_BUF_LEN> apOutputBuffer;
 
 #define UART_INPUT_BUF_LEN 1024
 FIFO<UART_INPUT_BUF_LEN> uartInputBuffer;
+
+// Keeps the backpack's own MSP packets out of the MAVLink uplink
+#define BACKPACK_MSP_TIMEOUT_MS 20
+static MspStreamFilter backpackMspFilter;
+static uint32_t lastBackpackRxMs;
 
 uint8_t mavlinkSSBuffer[CRSF_MAX_PACKET_LEN]; // Buffer for current stubbon sender packet (mavlink only)
 
@@ -1116,6 +1122,21 @@ static void HandleUARTout()
   }
 }
 
+static void pushBackpackMavlink(const uint8_t *buf, const uint16_t size)
+{
+  uint8_t out[MspStreamFilter::MAX_HELD];
+  for (uint16_t i = 0; i < size; ++i)
+  {
+    const uint16_t len = backpackMspFilter.process(buf[i], out);
+    if (len)
+    {
+      uartInputBuffer.lock();
+      uartInputBuffer.pushBytes(out, len);
+      uartInputBuffer.unlock();
+    }
+  }
+}
+
 static void HandleUARTin()
 {
   if (firmwareOptions.is_airport)
@@ -1177,18 +1198,21 @@ static void HandleUARTin()
   // Backpack serial data is ALSO always processed as backpack MSP
   if (BackpackOrLogStrm != TxUSB && BackpackOrLogStrm->available())
   {
-    auto size = std::min(uartInputBuffer.free(), (uint16_t)BackpackOrLogStrm->available());
+    // Bytes held back by the filter may still have to go into the fifo, keep room for them
+    const uint16_t fifoFree = uartInputBuffer.free();
+    const uint16_t fifoRoom = fifoFree > backpackMspFilter.held() ? fifoFree - backpackMspFilter.held() : 0;
+    auto size = std::min(fifoRoom, (uint16_t)BackpackOrLogStrm->available());
     if (size > 0)
     {
       uint8_t buf[size];
       BackpackOrLogStrm->readBytes(buf, size);
 
-      // If the TX is in Mavlink mode, push the bytes into the fifo buffer
+      // If the TX is in Mavlink mode, push the bytes into the fifo buffer,
+      // except the backpack's own MSP packets (e.g. head tracking) which are not for the uplink
       if (config.GetLinkMode() == TX_MAVLINK_MODE)
       {
-        uartInputBuffer.lock();
-        uartInputBuffer.pushBytes(buf, size);
-        uartInputBuffer.unlock();
+        pushBackpackMavlink(buf, size);
+        lastBackpackRxMs = millis();
 
         // The TX is in MAVLink mode and receiving data from the Backpack,
         // start the radio since the user might be operating the module as a standalone unit without a handset.
@@ -1203,6 +1227,19 @@ static void HandleUARTin()
 
       // Try to parse any MSP packets from the Backpack
       ParseMSPData(buf, size);
+    }
+  }
+  else if (backpackMspFilter.held() && backpackMspFilter.held() <= uartInputBuffer.free()
+    && millis() - lastBackpackRxMs > BACKPACK_MSP_TIMEOUT_MS)
+  {
+    // Looked like the start of an MSP packet, but the rest never came: it is MAVLink data
+    uint8_t out[MspStreamFilter::MAX_HELD];
+    const uint16_t len = backpackMspFilter.flush(out);
+    if (config.GetLinkMode() == TX_MAVLINK_MODE)
+    {
+      uartInputBuffer.lock();
+      uartInputBuffer.pushBytes(out, len);
+      uartInputBuffer.unlock();
     }
   }
 
