@@ -16,6 +16,7 @@ bool crsfBatterySensorDetected = false;
 // PlatformIO does not link into individual native test programs by default.
 using std::min;
 #include "../../src/rx-serial/SerialIO.cpp"
+#include "../../src/rx-serial/SerialEscTelemetry.cpp"
 #include "../../src/rx-serial/SerialScorpion_TLM.cpp"
 
 static_assert(PROTOCOL_SCORPION_TLM == 10, "Unexpected Scorpion protocol value");
@@ -147,16 +148,16 @@ public:
 
     static uint8_t framePosition(const SerialScorpion_TLM &serial) { return serial.framePosition; }
     static uint32_t validFrameCount(const SerialScorpion_TLM &serial) { return serial.validFrameCount; }
-    static uint32_t timestampMs(const SerialScorpion_TLM &serial) { return serial.decoded.timestampMs; }
-    static uint16_t throttlePermille(const SerialScorpion_TLM &serial) { return serial.decoded.throttlePermille; }
+    static uint32_t timestampMs(const SerialScorpion_TLM &serial) { return serial.extra.timestampMs; }
+    static uint16_t throttlePermille(const SerialScorpion_TLM &serial) { return serial.extra.throttlePermille; }
     static uint16_t currentDeciAmps(const SerialScorpion_TLM &serial) { return serial.decoded.currentDeciAmps; }
     static uint16_t voltageDeciVolts(const SerialScorpion_TLM &serial) { return serial.decoded.voltageDeciVolts; }
     static uint16_t consumedMah(const SerialScorpion_TLM &serial) { return serial.decoded.consumedMah; }
     static uint16_t temperatureDeciCelsius(const SerialScorpion_TLM &serial) { return serial.decoded.temperatureDeciCelsius; }
-    static uint16_t pwmPermille(const SerialScorpion_TLM &serial) { return serial.decoded.pwmPermille; }
+    static uint16_t pwmPermille(const SerialScorpion_TLM &serial) { return serial.extra.pwmPermille; }
     static uint16_t becMillivolts(const SerialScorpion_TLM &serial) { return serial.decoded.becMillivolts; }
     static uint32_t rpm(const SerialScorpion_TLM &serial) { return serial.decoded.rpm; }
-    static uint8_t status(const SerialScorpion_TLM &serial) { return serial.decoded.status; }
+    static uint8_t status(const SerialScorpion_TLM &serial) { return serial.extra.status; }
 };
 
 void test_valid_frame_decodes_all_fields()
