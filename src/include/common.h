@@ -232,10 +232,11 @@ enum eSerialProtocol : uint8_t
     PROTOCOL_MAVLINK,
     PROTOCOL_MSP_DISPLAYPORT,
     PROTOCOL_GPS,
-    PROTOCOL_SCORPION_TLM
+    PROTOCOL_SCORPION_TLM,
+    PROTOCOL_FEETECH_STS
 };
 
-#if defined(PLATFORM_ESP32)
+#if defined(PLATFORM_ESP32) || defined(TARGET_NATIVE)
 // Protocols of the secondary serial ports (Serial2 and Serial3)
 enum eSerial1Protocol : uint8_t
 {
@@ -252,7 +253,8 @@ enum eSerial1Protocol : uint8_t
     PROTOCOL_SERIAL1_SMARTAUDIO,
     PROTOCOL_SERIAL1_MSP_DISPLAYPORT,
     PROTOCOL_SERIAL1_GPS,
-    PROTOCOL_SERIAL1_SCORPION_TLM
+    PROTOCOL_SERIAL1_SCORPION_TLM,
+    PROTOCOL_SERIAL1_FEETECH_STS
 };
 #endif
 

@@ -46,6 +46,7 @@ HalfDuplex::~HalfDuplex()
 
 void HalfDuplex::setTX() const
 {
+    pinMatrixInDetach(rxSignal, true, false); // Stop UART RX from hearing own TX
     pinMode(pin, OUTPUT);
     digitalWrite(pin, HIGH);
     pinMatrixOutAttach(pin, txSignal, false, false);

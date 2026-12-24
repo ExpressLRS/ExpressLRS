@@ -23,6 +23,7 @@
 #include "rx-serial/SerialAirPort.h"
 #include "rx-serial/SerialHoTT_TLM.h"
 #include "rx-serial/SerialScorpion_TLM.h"
+#include "rx-serial/SerialFeetechSTS.h"
 #include "rx-serial/SerialMavlink.h"
 #include "rx-serial/SerialTramp.h"
 #include "rx-serial/SerialSmartAudio.h"
@@ -1339,6 +1340,7 @@ static bool serialHasRequiredPins(int8_t rxPin, int8_t txPin)
             // RX is required. GPS also uses TX when there is one, to configure the module.
             return rxPin != UNDEF_PIN;
         case PROTOCOL_HOTT_TLM:
+        case PROTOCOL_FEETECH_STS:
 #if defined(PLATFORM_ESP32)
             // Half-duplex on the TX pin
             return txPin != UNDEF_PIN;
@@ -1439,6 +1441,10 @@ static void setupSerial()
     {
         serialBaud = 38400;
     }
+    else if (config.GetSerialProtocol() == PROTOCOL_FEETECH_STS)
+    {
+        serialBaud = 1000000;
+    }    
     else if (config.GetSerialProtocol() == PROTOCOL_GPS)
     {
         serialBaud = 115200;
@@ -1530,6 +1536,13 @@ static void setupSerial()
     {
         serialIO = new SerialScorpion_TLM(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
     }
+#if defined(PLATFORM_ESP32)    
+    else if (config.GetSerialProtocol() == PROTOCOL_FEETECH_STS)
+    {
+        const int8_t stsPin = (GPIO_PIN_RCSIGNAL_TX == UNDEF_PIN) ? U0TXD_GPIO_NUM : GPIO_PIN_RCSIGNAL_TX;
+        serialIO = new SerialFeetechSTS(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX, stsPin, 0);
+    }
+#endif
     else
     {
         serialIO = new SerialCRSF(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
