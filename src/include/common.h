@@ -352,10 +352,9 @@ bool isDualRadio();
 #if defined(RADIO_LR1121) || defined(RADIO_LR2021)
 bool isSupportedRFRate(uint8_t index);
 #elif defined(RADIO_ESPSDR)
-// No FLRC
 inline bool isSupportedRFRate(uint8_t index)
 {
-    return RadioBandMod::isLoRa(get_elrs_airRateConfig(index)->radio_type);
+    return !RadioBandMod::isFLRC(get_elrs_airRateConfig(index)->radio_type);
 }
 #else
 inline bool isSupportedRFRate(uint8_t index) { return true; }

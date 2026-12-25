@@ -2,7 +2,9 @@
 /* Raw I/Q capture registers and receiver setup come from ESPARGOS esp-sdr (GPL-3.0-or-later),
  * https://github.com/ESPARGOS/esp-sdr */
 #include "ESPSDRDriver.h"
+#include "fsk.h"
 #include "lora.h"
+#include "OTA.h"
 #include "radio_esp32.h"
 #include <esp_intr_alloc.h>
 #include <esp_random.h>
@@ -22,6 +24,7 @@ extern ESPSDRDriver Radio;
 
 static const lora_rate_t *volatile want_rate;
 static volatile int32_t want_conj;
+static volatile uint32_t fsk_sync;
 static volatile bool listening, quit;
 static volatile uint32_t accepted;
 static TaskHandle_t volatile decoder;
@@ -173,33 +176,60 @@ static void deliver(const lora_result_t &r, uint32_t end) {
     xTaskNotifyGive(handler);
 }
 
+static int32_t fsk_slope;
 static volatile bool reply_due;
 static uint8_t reply_packet[LORA_MAX_BYTES];
 static volatile int reply_mhz;                  /* from the LO */
 
 static struct { uint32_t at, frac; int32_t error, offset; } mod;
 
-/* Chips one after the other, each with the tone step that brings the phase closest to where it should be by then */
+/* Goes on with the tone step that brings the phase closest to where it should be by the next call */
+static inline __attribute__((always_inline)) void send_step(int32_t frequency) {
+    mod.error += mod.offset + frequency;
+    const int step = (mod.error + 32768) >> 16;
+    mod.error -= step * 65536;
+    while ((int32_t)(cycles() - mod.at) < 0);
+    tone(step);
+}
+
 static void IRAM_ATTR __attribute__((noinline)) send_chirp(int value, unsigned count, int dir) {
     const int n = L.n, half = 1363149 / n / 2;          /* 812.5kHz is 20.8 tone steps, Q16 */
     for (unsigned i = 0; i < count; i++) {
-        mod.error += mod.offset + dir * half * (2 * (int)((i + value) & (n - 1)) + 1 - n);
-        const int step = (mod.error + 32768) >> 16;
-        mod.error -= step * 65536;
-        while ((int32_t)(cycles() - mod.at) < 0);
-        tone(step);
+        send_step(dir * half * (2 * (int)((i + value) & (n - 1)) + 1 - n));
         mod.frac += 5;                                  /* a chip is 295 5/13 cycles */
         mod.at += 295 + (mod.frac >= 13);
         if (mod.frac >= 13) mod.frac -= 13;
     }
 }
 
+static void send_chirps(const uint8_t *values, int up) {
+    for (unsigned i = 0; i < L.rate->preamble; i++) send_chirp(0, L.n, up);
+    send_chirp(8, L.n, up);
+    send_chirp(16, L.n, up);
+    send_chirp(0, 2 * L.n + L.n / 4, -up);
+    if (L.rate->sf < 7) send_chirp(1, L.n, up), send_chirp(1, L.n, up);
+    for (unsigned k = 0; k < L.symbols; k++) send_chirp(values[k], L.n, up);
+}
+
+static void IRAM_ATTR __attribute__((noinline)) send_bits(const uint8_t *data, unsigned bits) {
+    for (unsigned i = 0; i < bits * 4; i++) {           /* a bit is 800 cycles */
+        send_step(data[i / 32] >> (7 - i / 4 % 8) & 1 ? 167772 : -167772);      /* 100kHz is 2.56 tone steps, Q16 */
+        mod.at += 200;
+    }
+}
+
 static bool send_reply(uint32_t at) {
+    const bool fsk = L.rate == &fsk_rate;
+    uint8_t frame[4 + FSK_DATA] = {0x55, 0x55, (uint8_t)(fsk_sync >> 8), (uint8_t)fsk_sync};
     uint8_t values[LORA_MAX_SYMS];
-    lora_encode(reply_packet, values);
+    if (fsk) {
+        FECEncode(reply_packet, frame + 4);
+        fsk_whiten(frame + 4);
+    } else
+        lora_encode(reply_packet, values);
     /* Raw samples are mirrored, so with conj_now -1 chirps and frequency error are the way they are on the air */
     const int up = -conj_now;
-    const float cfo = up * L.cfo_q8 * 812500.0f / 256 / L.n;
+    const float cfo = fsk ? fsk_slope * -300000.0f / 65536 : up * L.cfo_q8 * 812500.0f / 256 / L.n;
     mod.offset = (int32_t)((reply_mhz * 1e6f + cfo) * (65536 / TONE_HZ));
     mod.error = mod.frac = 0;
     mod.at = at;
@@ -207,12 +237,8 @@ static bool send_reply(uint32_t at) {
     const bool in_time = (int32_t)(at - cycles()) > 0;
     if (in_time) {
         portDISABLE_INTERRUPTS();
-        for (unsigned i = 0; i < L.rate->preamble; i++) send_chirp(0, L.n, up);
-        send_chirp(8, L.n, up);
-        send_chirp(16, L.n, up);
-        send_chirp(0, 2 * L.n + L.n / 4, -up);
-        if (L.rate->sf < 7) send_chirp(1, L.n, up), send_chirp(1, L.n, up);
-        for (unsigned k = 0; k < L.symbols; k++) send_chirp(values[k], L.n, up);
+        if (fsk) send_bits(frame, sizeof(frame) * 8);
+        else send_chirps(values, up);
         while ((int32_t)(cycles() - mod.at) < 0);
         tone_off();
         portENABLE_INTERRUPTS();
@@ -297,17 +323,93 @@ static void lora_track(uint32_t anchor) {
     stream_stop();
 }
 
+/* Phases of us microseconds from the start of the recording. That is at most one ring long: reading a unit takes longer
+ * than recording one, so no bank may be used twice */
+static bool fsk_receive(int32_t *phase, unsigned us) {
+    while (st.state == ST_ARMED)
+        if (!stream_wait()) return false;
+    unsigned bin = 0, t = 0;
+    phase[-1] = 0;
+    for (unsigned u = 0; u < st.units; u++) {
+        while (st.unit <= u)
+            if (!stream_wait()) return false;
+        const uint32_t *w = BANK(u & 1);
+        if (!u) bin = lora_find_bin(w, 20, st.size / 16 - 4, st.size / 200);
+        if (u) {                        /* this one began in the other bank */
+            uint32_t both[16];
+            for (unsigned i = 0; i < 16; i++) both[i] = BANK((t * 16 + i < st.edge[u]) ^ (u & 1))[t * 16 + i];
+            fsk_demod(both, 1, bin, phase + t++);
+        }
+        const unsigned end = u + 1 < st.units ? st.edge[u + 1] / 16 : us;
+        fsk_demod(w + t * 16, end - t, bin, phase + t);
+        t = end;
+    }
+    return true;
+}
+
+static bool fsk_acquire(uint32_t *anchor) {
+    int32_t *const phase = (int32_t *)chips + 1;
+    stream_at(cycles() + (20 + esp_random() % 500) * CYC_US, RING - 32);
+    if (!fsk_receive(phase, 500)) return false;
+    gain_track(BANK(0));
+    const int at = fsk_decode(phase, 1, 390, fsk_sync, 0, NULL, &fsk_slope);
+    if (at >= 0) *anchor = st.t0 + at * (CYC_US / 12);
+    return at >= 0;
+}
+
+static void fsk_track(uint32_t anchor) {
+    const uint32_t period = fsk_rate.period_us * CYC_US, lead = 10 * CYC_US;      /* packets come up to 10us early and 15us late */
+    int32_t *const phase = (int32_t *)chips + 1;
+    unsigned miss = 0;
+    const auto arm = [&]() {
+        while ((int32_t)(anchor - lead - cycles()) < (int32_t)(4 * CYC_US)) anchor += period;
+        stream_at(anchor - lead, RING - 32);
+    };
+    accepted = millis();
+    arm();
+    for (unsigned tried = 1; miss < 300 && !config_changed() && millis() - accepted < FOREIGN_MS; tried++) {
+        const bool began = fsk_receive(phase, 505);
+        const uint32_t t0 = st.t0, start = anchor;
+        if (tried % 16 == 0) gain_track(BANK(0));
+        const bool reply = reply_due;
+        reply_due = false;
+        anchor += reply ? 2 * period : period;          /* the reply takes the place of a packet */
+        if (!reply) arm();
+        lora_result_t r = {};
+        uint8_t data[FSK_DATA];
+        int32_t slope;
+        const int at = began ? fsk_decode(phase, 0, 24, fsk_sync, FSK_DATA, data, &slope) : -1;
+        int32_t step = 0;
+        if (at >= 0) {
+            step = (int32_t)(t0 + at * (CYC_US / 12) - start) / 8;
+            anchor += step;
+            fsk_slope += (slope - fsk_slope) / 8;
+            fsk_whiten(data);
+            FECDecode(data, r.packet);
+            deliver(r, start + step + FSK_US * CYC_US);
+            miss = 0;
+        } else miss++;
+        if (reply) {
+            send_reply(start + step + (FSK_US + Radio.ReplyDelay) * CYC_US);
+            arm();
+        }
+    }
+    stream_stop();
+}
+
 static void decoder_task(void *) {
     intr_handle_t timer;
     esp_intr_alloc(ETS_INTERNAL_TIMER1_INTR_SOURCE, ESP_INTR_FLAG_LEVEL3 | ESP_INTR_FLAG_IRAM, stream_isr, NULL, &timer);
     while (!quit) {
         const lora_rate_t *const rate = want_rate;
         if (!listening || !rate) { vTaskDelay(1); continue; }
-        if (L.rate != rate) lora_setup(rate);
+        const bool fsk = rate == &fsk_rate;
+        if (fsk) L.rate = rate;
+        else if (L.rate != rate) lora_setup(rate);
         conj_now = want_conj;
         uint32_t anchor;
         while (!config_changed()) {
-            if (lora_acquire(&anchor)) lora_track(anchor);
+            if (fsk ? fsk_acquire(&anchor) : lora_acquire(&anchor)) fsk ? fsk_track(anchor) : lora_track(anchor);
         }
     }
     esp_intr_free(timer);
@@ -384,7 +486,7 @@ void ESPSDRDriver::End() {
 }
 
 void ESPSDRDriver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t freq, uint8_t PreambleLength, bool InvertIQ,
-                          uint8_t _PayloadLength, uint32_t, uint16_t, RadioBandMod::Combined modulation) {
+                          uint8_t _PayloadLength, uint32_t uidSeed, uint16_t, RadioBandMod::Combined modulation) {
     PayloadLength = _PayloadLength;
     IQinverted = InvertIQ;
     currFreq = freq;
@@ -392,9 +494,12 @@ void ESPSDRDriver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t freq, uin
     if (RadioBandMod::isLoRa(modulation))
         for (const lora_rate_t &r : lora_rates)
             if (r.sf == sf >> 4 && r.size == _PayloadLength) found = &r;
+    if (RadioBandMod::isGFSK(modulation)) found = &fsk_rate;
+    fsk_sync = ((uidSeed ^ OTA_VERSION_ID) & 255) << 8 | (uidSeed >> 8 & 255);     /* UID[5], UID[4] */
     want_conj = InvertIQ ? -1 : 1;
     if (found) {
         switch (found->hz) {
+        case 1000: TockDelay = 440; ReplyDelay = 600; break;
         case 500: TockDelay = 1250; ReplyDelay = 600; break;    /* 740 */
         case 333: TockDelay = 1400; ReplyDelay = 880; break;    /* 950 */
         case 250: TockDelay = 1700; ReplyDelay = 900; break;    /* 1000 */
