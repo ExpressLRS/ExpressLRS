@@ -1,0 +1,88 @@
+#pragma once
+
+// I2C Addresses
+#define ICM42688P_I2C_ADDR_LOW  0x68 // AP_AD0 = 0
+#define ICM42688P_I2C_ADDR_HIGH 0x69 // AP_AD0 = 1
+
+// Device ID
+#define ICM42688P_WHO_AM_I_VAL  0x47
+
+// Bank Selection (Accessible from all banks)
+#define ICM42688P_REG_BANK_SEL          0x76
+#define ICM42688P_BANK_0                0x00
+#define ICM42688P_BANK_1                0x01
+#define ICM42688P_BANK_2                0x02
+#define ICM42688P_BANK_3                0x03
+#define ICM42688P_BANK_4                0x04
+
+// Bank 0 Registers
+#define ICM42688P_REG_DEVICE_CONFIG     0x11
+#define ICM42688P_REG_DRIVE_CONFIG      0x13
+#define ICM42688P_REG_INT_CONFIG        0x14
+#define ICM42688P_REG_FIFO_CONFIG       0x16
+#define ICM42688P_REG_TEMP_DATA1        0x1D
+#define ICM42688P_REG_ACCEL_DATA_X1     0x1F
+#define ICM42688P_REG_GYRO_DATA_X1      0x25
+#define ICM42688P_REG_INT_STATUS        0x2D
+#define ICM42688P_REG_INTF_CONFIG0      0x4C
+#define ICM42688P_REG_INTF_CONFIG1      0x4D
+#define ICM42688P_REG_PWR_MGMT0         0x4E
+#define ICM42688P_REG_GYRO_CONFIG0      0x4F
+#define ICM42688P_REG_ACCEL_CONFIG0     0x50
+#define ICM42688P_REG_GYRO_CONFIG1      0x51
+#define ICM42688P_REG_GYRO_ACCEL_CONFIG0 0x52
+#define ICM42688P_REG_ACCEL_CONFIG1     0x53
+#define ICM42688P_REG_INT_CONFIG0       0x63
+#define ICM42688P_REG_INT_CONFIG1       0x64
+#define ICM42688P_REG_INT_SOURCE0       0x65
+#define ICM42688P_REG_WHO_AM_I          0x75
+
+// Bank 1 Registers (Gyro AAF & Interface)
+#define ICM42688P_REG_GYRO_CONFIG_STATIC2 0x0B
+#define ICM42688P_REG_GYRO_CONFIG_STATIC3 0x0C
+#define ICM42688P_REG_GYRO_CONFIG_STATIC4 0x0D
+#define ICM42688P_REG_GYRO_CONFIG_STATIC5 0x0E
+#define ICM42688P_REG_INTF_CONFIG4        0x7A
+#define ICM42688P_REG_INTF_CONFIG5        0x7B
+
+// Bank 2 Registers (Accel AAF)
+#define ICM42688P_REG_ACCEL_CONFIG_STATIC2 0x03
+#define ICM42688P_REG_ACCEL_CONFIG_STATIC3 0x04
+#define ICM42688P_REG_ACCEL_CONFIG_STATIC4 0x05
+
+// Register Values
+#define ICM42688P_DEVICE_CONFIG_SOFT_RESET  0x01
+
+// INT_CONFIG (0x14): INT1 push-pull, active high, pulsed
+#define ICM42688P_INT_CONFIG_INT1_PUSH_PULL   (1 << 1)
+#define ICM42688P_INT_CONFIG_INT1_ACTIVE_HIGH (1 << 2)
+
+// INT_STATUS (0x2D)
+#define ICM42688P_INT_STATUS_DATA_RDY       (1 << 3)
+
+// INTF_CONFIG0 (0x4C)
+#define ICM42688P_INTF_CONFIG0_UI_SIFS_CFG_DISABLE_I2C 0x03
+#define ICM42688P_INTF_CONFIG0_UI_SIFS_CFG_DISABLE_SPI 0x02
+
+// PWR_MGMT0 (0x4E): Gyro LN mode (bits 3:2 = 11), Accel LN mode (bits 1:0 = 11)
+#define ICM42688P_PWR_MGMT0_GYRO_LN         (0x03 << 2)
+#define ICM42688P_PWR_MGMT0_ACCEL_LN        (0x03 << 0)
+#define ICM42688P_PWR_MGMT0_ALL_OFF         0x00
+
+// GYRO_CONFIG0 (0x4F): FS_SEL = 2000dps (000 << 5), ODR = 1kHz (0110 = 0x06)
+#define ICM42688P_GYRO_FS_2000DPS           (0x00 << 5)
+#define ICM42688P_GYRO_ODR_1KHZ             0x06
+
+// ACCEL_CONFIG0 (0x50): FS_SEL = 16G (000 << 5), ODR = 1kHz (0110 = 0x06)
+#define ICM42688P_ACCEL_FS_16G              (0x00 << 5)
+#define ICM42688P_ACCEL_ODR_1KHZ            0x06
+
+// GYRO_ACCEL_CONFIG0 (0x52): UI filter bandwidth = ODR/4 (~250Hz -> 0x04) or ODR/10 (~100Hz -> 0x07)
+#define ICM42688P_ACCEL_UI_FILT_BW_ODR_10   (0x07 << 4)
+#define ICM42688P_GYRO_UI_FILT_BW_ODR_10    (0x07 << 0)
+
+// INT_CONFIG1 (0x64): Clear INT_ASYNC_RESET (bit 4 = 0) for proper INT1 operation
+#define ICM42688P_INT_CONFIG1_DEFAULT       0x00
+
+// INT_SOURCE0 (0x65): UI_DRDY_INT1_EN (bit 3)
+#define ICM42688P_INT_SOURCE0_DRDY_INT1_EN  (1 << 3)

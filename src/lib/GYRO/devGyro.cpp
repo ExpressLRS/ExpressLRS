@@ -8,10 +8,10 @@
 #include "device.h"
 #include "gyro_config.h"
 
+#include "drivers/icm42688p.h"
 #include "drivers/lsm6dXX.h"
 #include "drivers/mpu6050.h"
 #include "drivers/sc7u22.h"
-
 
 extern boolean i2c_enabled;
 extern boolean spi_enabled;
@@ -65,6 +65,16 @@ static bool initialize()
                 driver = nullptr;
             }
         }
+
+        if (driver == nullptr && OPT_HAS_GYRO_ICM42688P)
+        {
+            driver = new IMU_ICM42688P_I2C();
+            if (!driver->initialize())
+            {
+                delete driver;
+                driver = nullptr;
+            }
+        }
     }
 
     // SPI Gyros
@@ -84,6 +94,16 @@ static bool initialize()
         {
             driver = new IMU_SC7U22_SPI();
             if (!driver->initialize()) {
+                delete driver;
+                driver = nullptr;
+            }
+        }
+
+        if (driver == nullptr && OPT_HAS_GYRO_ICM42688P)
+        {
+            driver = new IMU_ICM42688P_SPI();
+            if (!driver->initialize())
+            {
                 delete driver;
                 driver = nullptr;
             }

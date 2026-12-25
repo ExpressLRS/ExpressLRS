@@ -1151,9 +1151,10 @@ const HARDWARE_SCHEMA = [
                 type: 'select',
                 options: [
                     {value: 0, label: 'None'},
-                    {value: 1, label: 'MP6050'},
-                    {value: 2, label: 'LSM6DXX'},
-                    {value: 3, label: 'SC7U22'}
+                    {value: 1, label: 'MP6050 (I2C)'},
+                    {value: 2, label: 'LSM6DXX (SPI)'},
+                    {value: 3, label: 'SC7U22 (I2C)'},
+                    {value: 4, label: 'ICM42688P'}
                 ], desc: 'Type of Gyro connected'
             },
             {

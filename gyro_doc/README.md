@@ -4,7 +4,8 @@
 
 > **Rate Mode** seems to work faily well, even on Delta/Vtais.
 
-> **Auto-Level** (Angle mode/Level modes)   Works well with IMU MPU6050 and SC7U22.  LSM6Dxx seems to loose level if you do high rotation aerobatics (tight loops, snap rolls) before engaging auto-level. Takes like 10s before it recovers to level. If you fly normally, even nice aerobatics, it works well.
+> **Auto-Level** (Angle mode/Level modes)   Works well with IMU MPU6050 and SC7U22. LSM6Dxx seems to loose level if you do high rotation aerobatics (tight loops, snap rolls) before engaging auto-level. Takes like 10s before it recovers to level. If you fly normally, even nice aerobatics, it works well.
+ICM-42688-P not yet tested in real flight.
 
 
 **NEW from 1.08**. New hardware\target.json is needed to enable the gyro.. See instructions at the end of the file
@@ -94,9 +95,10 @@ It is also possible to add an external gyro to some receivers, by connecting it 
 
 ##### Gyros/IMU
 
-- MPU-6050: Very common, and supports 5V. Avaialbe in Amazon and AliExpress.
-- SC7U22: Also you can get boards in AliExpress.
-- LSM6DSO: Not that common, but trying to support the family of LSM6Dxx. Not that friendly since it only supports 3.3V, and will need a regulator. Auto-Level Panic/Rescue not working that well.
+- MPU-6050 (`gyro_type: 1`): Very common, and supports 5V. Available on Amazon and AliExpress.
+- LSM6DSO (`gyro_type: 2`): Not that common, trying to support the family of LSM6Dxx (I2C and SPI). Only supports 3.3V and will need a regulator. Auto-Level Panic/Rescue not working that well.
+- SC7U22 (`gyro_type: 3`): Supports I2C and SPI. Also available on boards on AliExpress.
+- ICM-42688-P (`gyro_type: 4`): High-precision 6-axis IMU supporting both I2C and SPI. Only supports 3.3V logic/power (requires a 3.3V regulator if powered from a 5V rail).
 
 #### Wiring
 
@@ -153,7 +155,7 @@ By default, the Gyro will be OFF. This RX will work normally without Gyro functi
 On the status, it shows:
   * the Gyro software version
   * the storage configuration version (important for developers to do automatic upgrades of gyro configuration for future versions)
-  * IMU/MPU detected: MPU6050 or LSM6Dxx are supported
+  * IMU/MPU detected: MPU6050, LSM6Dxx, SC7U22, or ICM42688P are supported
 
 The faster way to get things up and running is to:
 
@@ -183,7 +185,7 @@ In here, you can setup your RX/Gyro really quickly.   Select your wing-type and 
 ![gyro-menu](gyro-menu.jpg)
 
 1. Enable Gyro: Turn On/Off the gyro functionality
-2. Status: Give you the version and the IMU detected (MPU6050,LSM6Dxx). "---" if it cant detect the IMU.
+2. Status: Give you the version and the IMU detected (MPU6050, LSM6Dxx, SC7U22, ICM42688P). "---" if it cant detect the IMU.
 3. Gain Sensitivity for "Rate". Quickly change the sensitivity. If your gyro is too sensitive even when adjusting the master gain Dial/Slider to low, probably you want to lower the sensitivity, if you are at 100% on the Gain dial/slider, and the plane needs more, increase it. Some recommendations:
 
     - Start low Master Gain (Slider/Dial) 
