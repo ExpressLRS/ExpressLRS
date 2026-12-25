@@ -220,7 +220,7 @@ int MAVLinkHandset::getMinPacketInterval() const
 void MAVLinkHandset::setPacketInterval(int32_t PacketInterval)
 {
     RequestedRCpacketInterval = PacketInterval;
-    advertisedPeriodUs = (uint32_t)PacketInterval;
+    advertisedPeriodUs = std::max((uint32_t)PacketInterval, currentBaud > 400000 ? (uint32_t)4000 : (uint32_t)5500);
     computeChunkBudget(std::min(advertisedPeriodUs, edgetxRcPeriodUs()));
 }
 
@@ -359,7 +359,7 @@ bool MAVLinkHandset::edgetxGapOpen() const
 {
     if (!halfDuplex)
         return true;
-    return advertisedPeriodUs != 0 && rcFrameIntervalUs != 0 && rcFrameIntervalUs >= advertisedPeriodUs / 2;
+    return advertisedPeriodUs != 0 && rcFrameIntervalUs != 0 && rcFrameIntervalUs >= advertisedPeriodUs * 7 / 8;
 }
 
 bool MAVLinkHandset::loadDueKeepalive(uint32_t now, uint16_t budget)
