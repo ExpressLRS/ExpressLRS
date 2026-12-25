@@ -4,6 +4,7 @@
 #include "FHSS.h"
 #include "POWERMGNT.h"
 #include "config.h"
+#include "SRXL2Config.h"
 #include "deferred.h"
 #include "devServoOutput.h"
 #include "helpers.h"
@@ -39,7 +40,7 @@ static char pwmModes[] = "50Hz;60Hz;100Hz;160Hz;333Hz;400Hz;10kHzDuty;On/Off;DSh
 static selectionParameter luaSerialProtocol = {
     {"Protocol", CRSF_TEXT_SELECTION},
     0, // value
-  "CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;MAVLink;DisplayPort;GPS;Scorpion",
+  "CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;MAVLink;DisplayPort;GPS;Scorpion;SRXL2;SRXL2 Air",
     STR_EMPTYSPACE
 };
 
@@ -50,7 +51,7 @@ static selectionParameter luaSerialProtocol = {
 static selectionParameter luaSerial1Protocol = {
     {"Protocol2", CRSF_TEXT_SELECTION},
     0, // value
-    SERIAL1_PROTOCOL_OPTIONS,
+    SERIAL1_PROTOCOL_OPTIONS ";SRXL2;SRXL2 Air",
     STR_EMPTYSPACE
 };
 #endif
@@ -468,6 +469,13 @@ static void luaparamMappingOutputMode(propertiesCommon *item, uint8_t arg)
   rx_config_pwm_t newPwmCh;
   newPwmCh.raw = config.GetPwmChannel(ch)->raw;
   newPwmCh.setMode(sanitizePwmMode(arg));
+  uint8_t secondary = 0;
+#if defined(PLATFORM_ESP32)
+  secondary = config.GetSerial1Protocol();
+#endif
+  if (!isValidSRXL2Config(config.GetSerialProtocol(), secondary, firmwareOptions.is_airport,
+      [=](uint8_t candidate) { return candidate == ch ? newPwmCh.getMode() : config.GetPwmChannel(candidate)->getMode(); }))
+    return;
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
 }
 
@@ -561,6 +569,13 @@ static void luaparamSetPower(propertiesCommon* item, uint8_t arg)
 void RXEndpoint::registerParameters()
 {
   registerParameter(&luaSerialProtocol, [](propertiesCommon* item, uint8_t arg){
+    uint8_t secondary = 0;
+#if defined(PLATFORM_ESP32)
+    secondary = config.GetSerial1Protocol();
+#endif
+    if (!isValidSRXL2Config(arg, secondary, firmwareOptions.is_airport,
+        [](uint8_t ch) { return config.GetPwmChannel(ch)->getMode(); }))
+      return;
     config.SetSerialProtocol((eSerialProtocol)arg);
   });
 
@@ -568,6 +583,9 @@ void RXEndpoint::registerParameters()
   if (RX_HAS_SERIAL1)
   {
     registerParameter(&luaSerial1Protocol, [](propertiesCommon* item, uint8_t arg){
+      if (!isValidSRXL2Config(config.GetSerialProtocol(), arg, firmwareOptions.is_airport,
+          [](uint8_t ch) { return config.GetPwmChannel(ch)->getMode(); }))
+        return;
       config.SetSerial1Protocol((eSerial1Protocol)arg);
     });
   }
@@ -576,6 +594,9 @@ void RXEndpoint::registerParameters()
   if (RX_HAS_SERIAL2)
   {
     registerParameter(&luaSerial2Protocol, [](propertiesCommon* item, uint8_t arg){
+      if (!isValidSRXL2Config(config.GetSerialProtocol(), config.GetSerial1Protocol(), firmwareOptions.is_airport,
+          [](uint8_t ch) { return config.GetPwmChannel(ch)->getMode(); }, arg))
+        return;
       config.SetSerial2Protocol((eSerial1Protocol)arg);
     });
   }
