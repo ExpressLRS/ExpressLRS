@@ -7,6 +7,8 @@
 
 #if defined(RADIO_SX127X)
 #include "SX127xDriver.h"
+#elif defined(RADIO_ESPSDR)
+#include "ESPSDRDriver.h"
 #elif defined(RADIO_SX128X)
 #include "SX1280Driver.h"
 #elif defined(RADIO_LR1121)
@@ -287,6 +289,12 @@ enum eAuxChannels : uint8_t
 
 extern SX127xDriver Radio;
 
+#elif defined(RADIO_ESPSDR)
+#define RATE_MAX 10
+#define RATE_BINDING RATE_LORA_2G4_50HZ
+
+extern ESPSDRDriver Radio;
+
 #elif defined(RADIO_SX128X)
 #define RATE_MAX 10     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes
 #define RATE_BINDING RATE_LORA_2G4_50HZ
@@ -343,6 +351,11 @@ bool isDualRadio();
 
 #if defined(RADIO_LR1121) || defined(RADIO_LR2021)
 bool isSupportedRFRate(uint8_t index);
+#elif defined(RADIO_ESPSDR)
+inline bool isSupportedRFRate(uint8_t index)
+{
+    return !RadioBandMod::isFLRC(get_elrs_airRateConfig(index)->radio_type);
+}
 #else
 inline bool isSupportedRFRate(uint8_t index) { return true; }
 #endif

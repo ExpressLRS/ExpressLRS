@@ -295,7 +295,12 @@ bool hardware_init(EspFlashStream &strmFlash)
     DeserializationError error = deserializeJson(doc, *strmSrc);
     if (error)
     {
+#if defined(RADIO_ESPSDR)
+        // This radio needs no pins, so a plain ESP32 board works without a layout
+        deserializeJson(doc, R"({"serial_rx":3,"serial_tx":1,"power_min":0,"power_max":0,"power_default":0})");
+#else
         return false;
+#endif
     }
     serializeJson(doc, builtinHardwareConfig);
 

@@ -128,12 +128,18 @@ static SerialMavlink *serialMavlink = nullptr;
 
 #define SERIAL_PROTOCOL_RX Serial
 
+#if defined(RADIO_ESPSDR)
+#include "early_reply.h"
+EarlyReplySender DataDlSender;
+EarlyReplyReceiver DataUlReceiver;
+#else
 StubbornSender DataDlSender;
+StubbornReceiver DataUlReceiver;
+#endif
 uint8_t DataDlBuffer[CRSF_MAX_PACKET_LEN];
 static uint8_t telemetryBurstCount;
 static uint8_t telemetryBurstMax;
 
-StubbornReceiver DataUlReceiver;
 uint8_t DataUlBuffer[ELRS_DATA_UL_BUFFER];
 
 static uint8_t NextTelemetryType = PACKET_TYPE_LINKSTATS;
@@ -569,6 +575,37 @@ bool ICACHE_RAM_ATTR HandleSendDataDl()
     return true;
 }
 
+#if defined(RADIO_ESPSDR)
+/**
+ * @brief The reply has to begin before the TOCK it belongs to, so prepare it one packet ahead
+ * @return true if this packet's slot is a reply, prepared by the previous call
+ */
+static bool ICACHE_RAM_ATTR PrepareNextDataDl()
+{
+    static bool prepared = false;
+    const bool tlmSent = prepared;
+    const uint8_t hopIndex = FHSSptr;
+
+    // Pretend the next packet is already here
+    OtaNonce++;
+    alreadyTLMresp = false;
+    const bool isHop = OtaNonce % ExpressLRS_currAirRate_Modparams->FHSShopInterval == 0;
+    Radio.ReplyFreq = isHop ? FHSSgetNextFreq() : Radio.currFreq;
+    // At 1:2 the ack for the previous reply isn't here yet: only every other reply carries data
+    DataDlSender.tooEarly = OtaNonce % 4;
+    prepared = HandleSendDataDl();
+    DataDlSender.waiting = prepared && !DataDlSender.tooEarly;
+    DataDlSender.tooEarly = false;
+
+    // Back to the current one
+    OtaNonce--;
+    FHSSptr = hopIndex;
+    alreadyTLMresp = tlmSent;
+
+    return tlmSent;
+}
+#endif
+
 int32_t ICACHE_RAM_ATTR HandleFreqCorr(bool value, SX12XX_Radio_Number_t radio)
 {
     int32_t tempFC = FreqCorrection;
@@ -796,7 +833,11 @@ void ICACHE_RAM_ATTR HWtimerCallbackTock()
     OtaNonce++;
     HandleFHSS();
     updateDiversity();
+#if defined(RADIO_ESPSDR)
+    bool tlmSent = PrepareNextDataDl();
+#else
     bool tlmSent = HandleSendDataDl();
+#endif
     updatePhaseLock();
 
     #if defined(DEBUG_RX_SCOREBOARD)
@@ -1119,7 +1160,9 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
         #endif
         return false;
     }
+#if !defined(RADIO_ESPSDR)
     uint32_t const beginProcessing = micros();
+#endif
 
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s * const)Radio.RXdataBuffer;
     OTA_Packet_s * const otaPktPtrSecond = (OTA_Packet_s * const)Radio.RXdataBufferSecond;
@@ -1133,12 +1176,18 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
         return false;
     }
 
+#if defined(RADIO_ESPSDR)
+    // Decoding finishes long after the packet, and at a varying time. Sync to when the packet really ended, and
+    // have the TOCK (which moves on to the next nonce) wait for the slowest decode.
+    PFDloop.extEvent(Radio.LastPacketEnd + Radio.TockDelay);
+#else
     // The extEvent defines where TOCK timer ISR is to be synced to, i.e. where the packet period begins.
     // For rates where the TOA is longer than half the packet period schedule the TOCK for rougly 1x TOA before
     // the TX's end of the period so telemetry is received by the TX in the correct period. For all others,
     // schedule TOCK to be PACKET_TO_TOCK_SLACK (us) after RX packet reception.
     int32_t slack = std::max(ExpressLRS_currAirRate_Modparams->interval - 2 * ExpressLRS_currAirRate_RFperfParams->TOA, (int32_t)PACKET_TO_TOCK_SLACK);
     PFDloop.extEvent(beginProcessing + slack);
+#endif
 
     doStartTimer = false;
     unsigned long now = millis();
