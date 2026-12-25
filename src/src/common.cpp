@@ -23,10 +23,15 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     {5, -112,  4380, 3000, 2500, 600, 5000, SNR_SCALE( 1), SNR_SCALE(3.0)}};
 #endif
 
-#if defined(RADIO_SX128X)
-
+#if defined(RADIO_ESPSDR)
+#include "ESPSDRDriver.h"
+ESPSDRDriver Radio;
+#elif defined(RADIO_SX128X)
 #include "SX1280Driver.h"
 SX1280Driver Radio;
+#endif
+
+#if defined(RADIO_SX128X)
 
 expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
     {0, RadioBandMod::Combined::FLRC_2G4, RATE_FLRC_2G4_1000HZ,     SX1280_FLRC_BR_0_650_BW_0_6, SX1280_FLRC_BT_1, SX1280_FLRC_CR_1_2,    32, TLM_RATIO_1_128, 2,  1000, OTA4_PACKET_SIZE, 1},
