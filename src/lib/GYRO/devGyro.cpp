@@ -11,6 +11,7 @@
 #include "drivers/icm42688p.h"
 #include "drivers/lsm6dXX.h"
 #include "drivers/mpu6050.h"
+#include "drivers/mpu6500.h"
 #include "drivers/sc7u22.h"
 
 extern boolean i2c_enabled;
@@ -69,6 +70,16 @@ static bool initialize()
         if (driver == nullptr && OPT_HAS_GYRO_ICM42688P)
         {
             driver = new IMU_ICM42688P_I2C();
+            if (!driver->initialize())
+            {
+                delete driver;
+                driver = nullptr;
+            }
+        }
+
+        if (driver == nullptr && OPT_HAS_GYRO_MPU6500)
+        {
+            driver = new IMU_MPU6500();
             if (!driver->initialize())
             {
                 delete driver;
