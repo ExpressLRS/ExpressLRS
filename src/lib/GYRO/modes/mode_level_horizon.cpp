@@ -1,7 +1,7 @@
 #if defined(PLATFORM_ESP32)
 #include "mode_level_horizon.h"
 //#include "devGyro.h"
-//#include "gyro.h"
+#include "gyro.h"
 //#include "gyro_types.h"
 #include "logging.h"
 

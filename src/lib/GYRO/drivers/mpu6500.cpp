@@ -20,7 +20,7 @@ static bool testConnection(IMU_Driver *mpu)
 {
     uint8_t id = 0;
     bool ok = mpu->readRegister(MPU6500_RA_WHO_AM_I, &id, 1);
-    DBGLN("Gyro Id returned = 0x%x", id);
+    DBGLN("Gyro Id returned = 0x%x (ok=%d)", id, ok);
 
     switch (id)
     {
@@ -50,19 +50,22 @@ bool IMU_MPU6500::initialize()
     const uint8_t addr[2] = {MPU6500_ADDRESS_AD0_LOW, MPU6500_ADDRESS_AD0_HIGH};
 
     bool found = false;
+    // Ensure at least 5 probe attempts even if probeRetries is set lower
+    const int8_t maxAttempts = (probeRetries > 5) ? probeRetries : 5;
+
     for (int8_t a = 0; a < 2; a++)
     {
         m_address = addr[a];
-        DBGLN("Detecting MPU6500 (I2C) Addr=0x%x", m_address);
+        DBGLN("Detecting MPU6500/6515 (I2C) Addr=0x%x", m_address);
 
-        for (int8_t i = 0; i < probeRetries; i++)
+        for (int8_t i = 0; i < maxAttempts; i++)
         {
             if (testConnection(this))
             {
                 found = true;
                 break;
             }
-            if (i + 1 < probeRetries)
+            if (i + 1 < maxAttempts)
                 delay(50);
         }
 
@@ -72,7 +75,7 @@ bool IMU_MPU6500::initialize()
 
     if (!found)
     {
-        DBGLN("MPU6500 not found!");
+        DBGLN("MPU6500/6515 not found!");
         return false;
     }
 
@@ -87,12 +90,8 @@ bool IMU_MPU6500::initialize()
     gyroScaleDeg = 2000.0 / 32768.0;      //   multiply adc by this to get deg/s
     gyroScaleRad = radians(gyroScaleDeg); //   multiply adc by this to get rad/s
 
-    // Reset device and wait for it to come back (datasheet: 100 ms)
+    // Reset device (matches working MPU6050 sequence without SIGNAL_PATH_RESET)
     writeRegister(MPU6500_RA_PWR_MGMT_1, 1 << MPU6500_PWR1_DEVICE_RESET_BIT);
-    vTaskDelay(100 * portTICK_PERIOD_MS);
-
-    // Reset gyro/accel/temp analog signal paths (recommended after H_RESET)
-    writeRegister(MPU6500_RA_SIGNAL_PATH_RESET, MPU6500_SIGNAL_PATH_RESET_ALL);
     vTaskDelay(100 * portTICK_PERIOD_MS);
 
     // No sleep, clock source = PLL with X gyro reference
