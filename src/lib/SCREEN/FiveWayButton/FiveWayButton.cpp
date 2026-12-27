@@ -77,7 +77,12 @@ int FiveWayButton::readKey()
 {
     if (GPIO_PIN_JOYSTICK != UNDEF_PIN)
     {
-        const uint16_t value = getADCReading(ADC_JOYSTICK);
+        const int reading = getADCReading(ADC_JOYSTICK);
+        if (reading < 0)
+        {
+            return INPUT_KEY_NO_PRESS; // no valid reading (ADC2 held by Wi-Fi)
+        }
+        const uint16_t value = reading;
 
         constexpr uint8_t IDX_TO_INPUT[N_JOY_ADC_VALUES - 1] =
             {INPUT_KEY_UP_PRESS, INPUT_KEY_DOWN_PRESS, INPUT_KEY_LEFT_PRESS, INPUT_KEY_RIGHT_PRESS, INPUT_KEY_OK_PRESS};
