@@ -1684,7 +1684,8 @@ static void cycleRfMode(unsigned long now)
         return;
 
     // Actually cycle the RF mode if not LOCK_ON_FIRST_CONNECTION
-    if (LockRFmode == false && (now - RFmodeLastCycled) > (cycleInterval * RFmodeCycleMultiplier))
+    // RFmodeLastCycled is updated from the ISR (TentativeConnection), so it can be newer than now. Signed, like the connected timeout in loop()
+    if (LockRFmode == false && (int32_t)(now - RFmodeLastCycled) > (int32_t)(cycleInterval * RFmodeCycleMultiplier))
     {
         RFmodeLastCycled = now;
         LastSyncPacket = now;           // reset this variable
@@ -2145,7 +2146,8 @@ void loop()
         RFmodeLastCycled = now;         // reset this variable to stop rf mode switching and add extra time
     }
 
-    if (connectionState == tentative && (now - LastSyncPacket > ExpressLRS_currAirRate_RFperfParams->RxLockTimeoutMs))
+    // LastSyncPacket is updated from the ISR and can be newer than now, which as unsigned is ~49 days old and drops a lock just made
+    if (connectionState == tentative && ((int32_t)(now - LastSyncPacket) > (int32_t)ExpressLRS_currAirRate_RFperfParams->RxLockTimeoutMs))
     {
         DBGLN("Bad sync, aborting");
         LostConnection(true);
