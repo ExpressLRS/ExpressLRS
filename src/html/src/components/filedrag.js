@@ -6,19 +6,10 @@ export class FileDrop extends LitElement {
     @property()
     accessor label
 
-    // Optional download button next to the upload button
-    @property()
-    accessor downloadLabel
-
-    @property()
-    accessor downloadHref
-
-    @property()
-    accessor downloadName
-
     constructor() {
         super();
-        this._projectedHTML = '';
+        this._actions = null;
+        this._content = null;
     }
 
     createRenderRoot() {
@@ -26,11 +17,15 @@ export class FileDrop extends LitElement {
     }
 
     connectedCallback() {
-        // Capture initial light-DOM children before Lit renders and replaces them
-        // This emulates <slot> when using light DOM (createRenderRoot returns `this`)
-        if (this._projectedHTML === '' && this.innerHTML.trim() !== '') {
-            this._projectedHTML = this.innerHTML;
-            this.innerHTML = '';
+        // Capture the initial light-DOM children before Lit renders.
+        // This emulates <slot> when using light DOM (createRenderRoot returns `this`):
+        // children with slot="actions" go next to the upload button, the rest into the drop zone.
+        if (this._content === null) {
+            const isAction = (node) => node instanceof Element && node.slot === 'actions';
+            const nodes = [...this.childNodes];
+            this._actions = nodes.filter(isAction);
+            this._content = nodes.filter((node) => !isAction(node));
+            this.replaceChildren();
         }
         super.connectedCallback();
     }
@@ -43,17 +38,14 @@ export class FileDrop extends LitElement {
                     <input type="file" id="fileselect" name="fileselect[]" @change=${this._selectFiles} />
                 </label>
             </button>
-            ${this.downloadHref ? html`
-                <a class="mui-btn mui-btn--small mui-btn--primary" href="${this.downloadHref}"
-                   download="${this.downloadName ?? ''}">${this.downloadLabel ?? 'Download'}</a>
-            ` : ''}
+            ${this._actions}
             <div
                     class="drop-zone"
                     @dragover=${this._handleDragOver}
                     @dragleave=${this._handleDragLeave}
                     @drop=${this._handleDrop}
             >
-                ${this._projectedHTML}
+                ${this._content}
             </div>
         `;
     }

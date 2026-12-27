@@ -27,8 +27,10 @@ export class HardwareLayout extends LitElement {
                     Upload target configuration (remember to press "Save Target Configuration" at the bottom of the page),
                     or download the active one:
                     <p>
-                    <file-drop id="filedrag" label="Upload" downloadLabel="Download" downloadHref="/hardware.json"
-                               downloadName="hardware.json" @file-drop=${this._onFileDrop}>or drop files here</file-drop>
+                    <file-drop id="filedrag" label="Upload" @file-drop=${this._onFileDrop}>
+                        <a slot="actions" class="mui-btn mui-btn--small mui-btn--primary" href="/hardware.json" download>Download</a>
+                        or drop files here
+                    </file-drop>
                 </div>
                 <div class="mui-panel">
                     <div class="mui-panel warning-bg hardware-customised-warning" ?hidden="${!this.customised}">
