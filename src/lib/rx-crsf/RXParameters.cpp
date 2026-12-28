@@ -283,7 +283,7 @@ void RXEndpoint::loadMappingChannelFields()
     const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
     const rx_config_pwm_t *pwmCh = config.GetPwmChannel(ch);
     setUint8Value(&luaMappingChannelIn, pwmCh->val.inputChannel + 1);
-    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmOutputMode(ch, pwmCh->getMode()));
+    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmOutputMode(pwmCh->getMode()));
     setTextSelectionValue(&luaMappingInverted, pwmCh->val.inverted);
     setTextSelectionValue(&luaMappingStretch, pwmCh->val.stretched);
     setTextSelectionValue(&luaMappingFailsafeMode, pwmCh->val.failsafeMode);
@@ -407,7 +407,7 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     {
         pModeString = serial_RX;
     }
-    else if (GPIO_PIN_PWM_OUTPUTS[arg-1] == U0TXD_GPIO_NUM) // transmits, so also on output-only pins
+    else if (!OPT_PWM_OUT_ONLY && GPIO_PIN_PWM_OUTPUTS[arg-1] == U0TXD_GPIO_NUM)
     {
         pModeString = serial_TX;
     }
@@ -497,7 +497,7 @@ static void luaparamMappingOutputMode(propertiesCommon *item, uint8_t arg)
   const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
   rx_config_pwm_t newPwmCh;
   newPwmCh.raw = config.GetPwmChannel(ch)->raw;
-  newPwmCh.setMode(sanitizePwmOutputMode(ch, arg));
+  newPwmCh.setMode(sanitizePwmOutputMode(arg));
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
 }
 

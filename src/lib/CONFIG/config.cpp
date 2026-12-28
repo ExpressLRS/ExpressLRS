@@ -1536,16 +1536,16 @@ bool isOutputOnlyPin(int8_t pin)
     return false;
 }
 
-uint8_t sanitizePwmOutputMode(uint8_t ch, uint8_t mode)
+uint8_t sanitizePwmOutputMode(uint8_t mode)
 {
     if (!OPT_PWM_OUT_ONLY || mode < somSerial)
     {
         return mode;
     }
-    // Output-only buffers can transmit, so the transmit-only serial modes stay. Serial RX, I2C and
-    // the unsupported somPwm need an input or a bidirectional pin.
-    const bool isSerialTx = mode == somSerial && ch < GPIO_PIN_PWM_OUTPUTS_COUNT && GPIO_PIN_PWM_OUTPUTS[ch] == U0TXD_GPIO_NUM;
-    if (isSerialTx || mode == somSerial1TX || mode == somSerial2TX)
+    // Output-only buffers can transmit, so Serial2 TX and Serial3 TX stay. The secondary serial RX modes,
+    // I2C and the unsupported somPwm need an input or a bidirectional pin. Primary Serial (UART0) always
+    // keeps both pins at full function, for flashing and recovery, so it is never on an output-only pin.
+    if (mode == somSerial1TX || mode == somSerial2TX)
     {
         return mode;
     }

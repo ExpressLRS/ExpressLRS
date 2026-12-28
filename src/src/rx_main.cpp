@@ -1340,8 +1340,8 @@ static bool serialHasRequiredPins(int8_t rxPin, int8_t txPin)
             return rxPin != UNDEF_PIN;
         case PROTOCOL_HOTT_TLM:
 #if defined(PLATFORM_ESP32)
-            // Half-duplex on the TX pin, which must also be able to receive
-            return txPin != UNDEF_PIN && !isOutputOnlyPin(txPin);
+            // Half-duplex on the TX pin
+            return txPin != UNDEF_PIN;
 #else
             // No pin switching on the ESP8266, TX and RX are joined externally
             return rxPin != UNDEF_PIN && txPin != UNDEF_PIN;

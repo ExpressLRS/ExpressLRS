@@ -828,7 +828,7 @@ const HARDWARE_SCHEMA = [
                 label: 'PWM pins are output-only',
                 type: 'checkbox',
                 icon: null,
-                desc: 'Enable this when the PWM pins are behind output-only buffers such as Schmitt triggers. Input or bidirectional functions like Serial RX, HoTT telemetry and I2C will be disabled on PWM pins. Serial TX, Serial2 TX and Serial3 TX remain available for protocols that only transmit.'
+                desc: 'Enable this when the PWM pins are behind output-only buffers such as Schmitt triggers. Input or bidirectional functions like Serial RX, HoTT telemetry and I2C will be disabled on PWM pins. Serial2 TX and Serial3 TX remain available for protocols that only transmit.'
             }
         ]
     },

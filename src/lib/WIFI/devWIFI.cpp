@@ -609,11 +609,10 @@ static void GetConfiguration(AsyncWebServerRequest *request)
       channel["pin"] = GPIO_PIN_PWM_OUTPUTS[ch];
       uint16_t features = 0;
       auto pin = GPIO_PIN_PWM_OUTPUTS[ch];
-      // Output-only pins (pwm_out_only) can only transmit: Serial TX, Serial2 TX and Serial3 TX
-      if (pin == U0TXD_GPIO_NUM) features |= 1;  // SerialTX supported
-      else if (!OPT_PWM_OUT_ONLY)
+      if (!OPT_PWM_OUT_ONLY)
       {
-        if (pin == U0RXD_GPIO_NUM) features |= 2;  // SerialRX supported
+        if (pin == U0TXD_GPIO_NUM) features |= 1;  // SerialTX supported
+        else if (pin == U0RXD_GPIO_NUM) features |= 2;  // SerialRX supported
         else if (pin == GPIO_PIN_SCL) features |= 4;  // I2C SCL supported (only on this pin)
         else if (pin == GPIO_PIN_SDA) features |= 8;  // I2C SDA supported (only on this pin)
         else if (GPIO_PIN_SCL == UNDEF_PIN || GPIO_PIN_SDA == UNDEF_PIN) features |= 12; // Both I2C SCL/SDA supported (on any pin)
@@ -852,7 +851,7 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
     rx_config_pwm_t pwmChannel;
     pwmChannel.raw = pwm[channel];
     // Output-only pins: only the transmit-only serial modes
-    pwmChannel.setMode(sanitizePwmOutputMode(channel, pwmChannel.getMode()));
+    pwmChannel.setMode(sanitizePwmOutputMode(pwmChannel.getMode()));
     //DBGLN("PWMch(%u)=%u", channel, val);
     config.SetPwmChannelRaw(channel, pwmChannel.raw);
   }

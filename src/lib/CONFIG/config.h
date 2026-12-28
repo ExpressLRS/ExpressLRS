@@ -376,10 +376,10 @@ bool isPrimarySerialPin(int8_t pin);
 bool isOutputOnlyPin(int8_t pin);
 
 /**
- * @brief The output mode output ch may use, som50Hz for one it can't: with pwm_out_only only the
- * transmit-only serial modes are kept (Serial TX on the UART0 TX pin, Serial2 TX, Serial3 TX)
+ * @brief The output mode an output may use, som50Hz for one it can't: with pwm_out_only only the
+ * transmit-only serial modes are kept (Serial2 TX, Serial3 TX)
  */
-uint8_t sanitizePwmOutputMode(uint8_t ch, uint8_t mode);
+uint8_t sanitizePwmOutputMode(uint8_t mode);
 
 #if defined(PLATFORM_ESP32)
 /**
