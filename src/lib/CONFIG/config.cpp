@@ -1520,4 +1520,63 @@ bool isPrimarySerialPin(int8_t pin)
     return pin == GPIO_PIN_RCSIGNAL_RX || pin == GPIO_PIN_RCSIGNAL_TX;
 }
 
+bool isOutputOnlyPin(int8_t pin)
+{
+    if (!OPT_PWM_OUT_ONLY || pin == UNDEF_PIN)
+    {
+        return false;
+    }
+    for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ch++)
+    {
+        if (GPIO_PIN_PWM_OUTPUTS[ch] == pin)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint8_t sanitizePwmOutputMode(uint8_t ch, uint8_t mode)
+{
+    if (!OPT_PWM_OUT_ONLY || mode < somSerial)
+    {
+        return mode;
+    }
+    // Output-only buffers can transmit, so the transmit-only serial modes stay. Serial RX, I2C and
+    // the unsupported somPwm need an input or a bidirectional pin.
+    const bool isSerialTx = mode == somSerial && ch < GPIO_PIN_PWM_OUTPUTS_COUNT && GPIO_PIN_PWM_OUTPUTS[ch] == U0TXD_GPIO_NUM;
+    if (isSerialTx || mode == somSerial1TX || mode == somSerial2TX)
+    {
+        return mode;
+    }
+    return som50Hz;
+}
+
+#if defined(PLATFORM_ESP32)
+// Whether the port's pin for one direction can receive. A target that defines the port's pins only
+// uses those (see appendSecondarySerialOptions() in RXParameters.cpp), otherwise any output can be used.
+static bool secondarySerialPinCanReceive(int8_t targetRxPin, int8_t targetTxPin, int8_t pin)
+{
+    if (targetRxPin != UNDEF_PIN || targetTxPin != UNDEF_PIN)
+    {
+        return pin != UNDEF_PIN && !isOutputOnlyPin(pin);
+    }
+    return GPIO_PIN_PWM_OUTPUTS_COUNT > 0 && !OPT_PWM_OUT_ONLY;
+}
+
+bool isSecondarySerialProtocolPossible(int8_t targetRxPin, int8_t targetTxPin, uint8_t protocol)
+{
+    switch (protocol)
+    {
+        case PROTOCOL_SERIAL1_GPS:
+        case PROTOCOL_SERIAL1_SCORPION_TLM:
+            return secondarySerialPinCanReceive(targetRxPin, targetTxPin, targetRxPin);
+        case PROTOCOL_SERIAL1_HOTT_TLM:
+            return secondarySerialPinCanReceive(targetRxPin, targetTxPin, targetTxPin);
+        default:
+            return true;
+    }
+}
+#endif
+
 #endif

@@ -47,21 +47,54 @@ static selectionParameter luaSerialProtocol = {
 // eSerial1Protocol, the protocols of Serial2 and Serial3
 #define SERIAL1_PROTOCOL_OPTIONS "Off;CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;Tramp;SmartAudio;DisplayPort;GPS;Scorpion"
 
+// Per port, built by buildSecondaryProtocolOptions()
+static char serial1ProtocolOptions[sizeof(SERIAL1_PROTOCOL_OPTIONS)];
+
 static selectionParameter luaSerial1Protocol = {
     {"Protocol2", CRSF_TEXT_SELECTION},
     0, // value
-    SERIAL1_PROTOCOL_OPTIONS,
+    serial1ProtocolOptions,
     STR_EMPTYSPACE
 };
 #endif
 
 #if defined(HAS_SERIAL3)
+static char serial2ProtocolOptions[sizeof(SERIAL1_PROTOCOL_OPTIONS)];
+
 static selectionParameter luaSerial2Protocol = {
     {"Protocol3", CRSF_TEXT_SELECTION},
     0, // value
-    SERIAL1_PROTOCOL_OPTIONS,
+    serial2ProtocolOptions,
     STR_EMPTYSPACE
 };
+#endif
+
+#if defined(PLATFORM_ESP32)
+/**
+ * @brief Build a secondary serial port's protocol options into buf (sized for SERIAL1_PROTOCOL_OPTIONS):
+ * a protocol the port's pins can never run is left empty, which hides it in the Lua script while keeping
+ * the indexes. The selected protocol always stays, so the user can see and change it.
+ */
+static void buildSecondaryProtocolOptions(char *buf, int8_t targetRxPin, int8_t targetTxPin, uint8_t selected)
+{
+    const char *src = SERIAL1_PROTOCOL_OPTIONS;
+    char *dst = buf;
+    for (uint8_t protocol = 0; *src != '\0'; protocol++)
+    {
+        const char *end = strchr(src, ';');
+        const size_t len = end ? (size_t)(end - src) : strlen(src);
+        if (protocol == selected || isSecondarySerialProtocolPossible(targetRxPin, targetTxPin, protocol))
+        {
+            memcpy(dst, src, len);
+            dst += len;
+        }
+        if (!end)
+            break;
+        *dst++ = ';';
+        src = end + 1;
+    }
+    *dst = '\0';
+}
 #endif
 
 static selectionParameter luaSBUSFailsafeMode = {
@@ -245,16 +278,12 @@ static commandParameter luaBindMode = {
     STR_EMPTYSPACE
 };
 
-static uint8_t sanitizePwmMode(uint8_t mode)
-{
-    return OPT_PWM_OUT_ONLY && mode >= somSerial ? som50Hz : mode;
-}
-
 void RXEndpoint::loadMappingChannelFields()
 {
-    const rx_config_pwm_t *pwmCh = config.GetPwmChannel(luaMappingChannelOut.properties.u.value - 1);
+    const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
+    const rx_config_pwm_t *pwmCh = config.GetPwmChannel(ch);
     setUint8Value(&luaMappingChannelIn, pwmCh->val.inputChannel + 1);
-    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmMode(pwmCh->getMode()));
+    setTextSelectionValue(&luaMappingOutputMode, sanitizePwmOutputMode(ch, pwmCh->getMode()));
     setTextSelectionValue(&luaMappingInverted, pwmCh->val.inverted);
     setTextSelectionValue(&luaMappingStretch, pwmCh->val.stretched);
     setTextSelectionValue(&luaMappingFailsafeMode, pwmCh->val.failsafeMode);
@@ -273,11 +302,7 @@ static void appendSecondarySerialOptions(uint8_t ch, const char *name, int8_t ta
 {
     bool offerRx = false;
     bool offerTx = false;
-    if (OPT_PWM_OUT_ONLY)
-    {
-        // no serial options
-    }
-    else if (targetRxPin != UNDEF_PIN || targetTxPin != UNDEF_PIN)
+    if (targetRxPin != UNDEF_PIN || targetTxPin != UNDEF_PIN)
     {
         offerRx = GPIO_PIN_PWM_OUTPUTS[ch] == targetRxPin;
         offerTx = GPIO_PIN_PWM_OUTPUTS[ch] == targetTxPin;
@@ -297,6 +322,11 @@ static void appendSecondarySerialOptions(uint8_t ch, const char *name, int8_t ta
             if (mode == txMode)
                 offerTx = false;
         }
+    }
+    // Output-only pins can transmit but not receive
+    if (OPT_PWM_OUT_ONLY)
+    {
+        offerRx = false;
     }
 
     strcat(pwmModes, ";");
@@ -377,7 +407,7 @@ void RXEndpoint::luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg)
     {
         pModeString = serial_RX;
     }
-    else if (!OPT_PWM_OUT_ONLY && GPIO_PIN_PWM_OUTPUTS[arg-1] == U0TXD_GPIO_NUM)
+    else if (GPIO_PIN_PWM_OUTPUTS[arg-1] == U0TXD_GPIO_NUM) // transmits, so also on output-only pins
     {
         pModeString = serial_TX;
     }
@@ -467,7 +497,7 @@ static void luaparamMappingOutputMode(propertiesCommon *item, uint8_t arg)
   const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
   rx_config_pwm_t newPwmCh;
   newPwmCh.raw = config.GetPwmChannel(ch)->raw;
-  newPwmCh.setMode(sanitizePwmMode(arg));
+  newPwmCh.setMode(sanitizePwmOutputMode(ch, arg));
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
 }
 
@@ -670,12 +700,14 @@ void RXEndpoint::updateParameters()
 #if defined(PLATFORM_ESP32)
   if (RX_HAS_SERIAL1)
   {
+    buildSecondaryProtocolOptions(serial1ProtocolOptions, GPIO_PIN_SERIAL1_RX, GPIO_PIN_SERIAL1_TX, config.GetSerial1Protocol());
     setTextSelectionValue(&luaSerial1Protocol, config.GetSerial1Protocol());
   }
 #endif
 #if defined(HAS_SERIAL3)
   if (RX_HAS_SERIAL2)
   {
+    buildSecondaryProtocolOptions(serial2ProtocolOptions, GPIO_PIN_SERIAL2_RX, GPIO_PIN_SERIAL2_TX, config.GetSerial2Protocol());
     setTextSelectionValue(&luaSerial2Protocol, config.GetSerial2Protocol());
   }
 #endif

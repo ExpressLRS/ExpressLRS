@@ -461,6 +461,23 @@ static void GetGpsStatus(AsyncWebServerRequest *request)
 }
 #endif
 
+#if defined(TARGET_RX) && defined(PLATFORM_ESP32)
+// Bit n set: the port's pins can never run eSerial1Protocol n, so the web UI greys it out
+static uint32_t unavailableSecondaryProtocols(int8_t targetRxPin, int8_t targetTxPin)
+{
+  uint32_t unavailable = 0;
+  // Protocols the helper doesn't know are possible, so all bits can be checked as protocols are added
+  for (uint8_t protocol = 0; protocol < 32; protocol++)
+  {
+    if (!isSecondarySerialProtocolPossible(targetRxPin, targetTxPin, protocol))
+    {
+      unavailable |= 1UL << protocol;
+    }
+  }
+  return unavailable;
+}
+#endif
+
 static void GetConfiguration(AsyncWebServerRequest *request)
 {
   const bool exportMode = request->hasArg("export");
@@ -570,6 +587,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     if ((GPIO_PIN_SERIAL1_RX != UNDEF_PIN && GPIO_PIN_SERIAL1_TX != UNDEF_PIN) || GPIO_PIN_PWM_OUTPUTS_COUNT > 0)
     {
       cfg["serial1-protocol"] = config.GetSerial1Protocol();
+      cfg["serial1-unavailable"] = unavailableSecondaryProtocols(GPIO_PIN_SERIAL1_RX, GPIO_PIN_SERIAL1_TX);
     }
     #endif
     #if defined(HAS_SERIAL3)
@@ -577,6 +595,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     if ((GPIO_PIN_SERIAL2_RX != UNDEF_PIN && GPIO_PIN_SERIAL2_TX != UNDEF_PIN) || GPIO_PIN_PWM_OUTPUTS_COUNT > 0)
     {
       cfg["serial2-protocol"] = config.GetSerial2Protocol();
+      cfg["serial2-unavailable"] = unavailableSecondaryProtocols(GPIO_PIN_SERIAL2_RX, GPIO_PIN_SERIAL2_TX);
     }
     #endif
     cfg["sbus-failsafe"] = config.GetFailsafeMode();
@@ -590,32 +609,33 @@ static void GetConfiguration(AsyncWebServerRequest *request)
       channel["pin"] = GPIO_PIN_PWM_OUTPUTS[ch];
       uint16_t features = 0;
       auto pin = GPIO_PIN_PWM_OUTPUTS[ch];
-      if (!OPT_PWM_OUT_ONLY)
+      // Output-only pins (pwm_out_only) can only transmit: Serial TX, Serial2 TX and Serial3 TX
+      if (pin == U0TXD_GPIO_NUM) features |= 1;  // SerialTX supported
+      else if (!OPT_PWM_OUT_ONLY)
       {
-        if (pin == U0TXD_GPIO_NUM) features |= 1;  // SerialTX supported
-        else if (pin == U0RXD_GPIO_NUM) features |= 2;  // SerialRX supported
+        if (pin == U0RXD_GPIO_NUM) features |= 2;  // SerialRX supported
         else if (pin == GPIO_PIN_SCL) features |= 4;  // I2C SCL supported (only on this pin)
         else if (pin == GPIO_PIN_SDA) features |= 8;  // I2C SDA supported (only on this pin)
         else if (GPIO_PIN_SCL == UNDEF_PIN || GPIO_PIN_SDA == UNDEF_PIN) features |= 12; // Both I2C SCL/SDA supported (on any pin)
       }
       #if defined(PLATFORM_ESP32)
       if (pin != 0) features |= 16; // DShot supported on all pins but GPIO0
-      if (!OPT_PWM_OUT_ONLY)
-      {
-        if (pin == GPIO_PIN_SERIAL1_RX) features |= 32;  // SERIAL1 RX supported (only on this pin)
-        else if (pin == GPIO_PIN_SERIAL1_TX) features |= 64;  // SERIAL1 TX supported (only on this pin)
-        else if ((GPIO_PIN_SERIAL1_RX == UNDEF_PIN || GPIO_PIN_SERIAL1_TX == UNDEF_PIN) &&
-                 !isPrimarySerialPin(pin)) features |= 96; // Both Serial1 RX/TX supported (on any pin the primary Serial doesn't always use)
-      }
+      uint16_t serial1Features = 0;
+      if (pin == GPIO_PIN_SERIAL1_RX) serial1Features = 32;  // SERIAL1 RX supported (only on this pin)
+      else if (pin == GPIO_PIN_SERIAL1_TX) serial1Features = 64;  // SERIAL1 TX supported (only on this pin)
+      else if ((GPIO_PIN_SERIAL1_RX == UNDEF_PIN || GPIO_PIN_SERIAL1_TX == UNDEF_PIN) &&
+               !isPrimarySerialPin(pin)) serial1Features = 96; // Both Serial1 RX/TX supported (on any pin the primary Serial doesn't always use)
+      if (OPT_PWM_OUT_ONLY) serial1Features &= 64; // TX only
+      features |= serial1Features;
       #endif
       #if defined(HAS_SERIAL3)
-      if (!OPT_PWM_OUT_ONLY)
-      {
-        if (pin == GPIO_PIN_SERIAL2_RX) features |= 128;  // SERIAL2 (Serial3) RX supported (only on this pin)
-        else if (pin == GPIO_PIN_SERIAL2_TX) features |= 256;  // SERIAL2 (Serial3) TX supported (only on this pin)
-        else if ((GPIO_PIN_SERIAL2_RX == UNDEF_PIN || GPIO_PIN_SERIAL2_TX == UNDEF_PIN) &&
-                 !isPrimarySerialPin(pin)) features |= 384; // Both Serial2 (Serial3) RX/TX supported (on any pin the primary Serial doesn't always use)
-      }
+      uint16_t serial2Features = 0;
+      if (pin == GPIO_PIN_SERIAL2_RX) serial2Features = 128;  // SERIAL2 (Serial3) RX supported (only on this pin)
+      else if (pin == GPIO_PIN_SERIAL2_TX) serial2Features = 256;  // SERIAL2 (Serial3) TX supported (only on this pin)
+      else if ((GPIO_PIN_SERIAL2_RX == UNDEF_PIN || GPIO_PIN_SERIAL2_TX == UNDEF_PIN) &&
+               !isPrimarySerialPin(pin)) serial2Features = 384; // Both Serial2 (Serial3) RX/TX supported (on any pin the primary Serial doesn't always use)
+      if (OPT_PWM_OUT_ONLY) serial2Features &= 256; // TX only
+      features |= serial2Features;
       #endif
       channel["features"] = features;
     }
@@ -831,11 +851,8 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
   {
     rx_config_pwm_t pwmChannel;
     pwmChannel.raw = pwm[channel];
-    // Serial and I2C modes (and the unsupported somPwm)
-    if (OPT_PWM_OUT_ONLY && pwmChannel.getMode() >= somSerial)
-    {
-      pwmChannel.setMode(som50Hz);
-    }
+    // Output-only pins: only the transmit-only serial modes
+    pwmChannel.setMode(sanitizePwmOutputMode(channel, pwmChannel.getMode()));
     //DBGLN("PWMch(%u)=%u", channel, val);
     config.SetPwmChannelRaw(channel, pwmChannel.raw);
   }

@@ -369,4 +369,25 @@ extern RxConfig config;
  */
 bool isPrimarySerialPin(int8_t pin);
 
+/**
+ * @brief True if pin is a PWM output on a target whose PWM pins are behind output-only buffers
+ * (pwm_out_only), so it can transmit but not receive
+ */
+bool isOutputOnlyPin(int8_t pin);
+
+/**
+ * @brief The output mode output ch may use, som50Hz for one it can't: with pwm_out_only only the
+ * transmit-only serial modes are kept (Serial TX on the UART0 TX pin, Serial2 TX, Serial3 TX)
+ */
+uint8_t sanitizePwmOutputMode(uint8_t ch, uint8_t mode);
+
+#if defined(PLATFORM_ESP32)
+/**
+ * @brief True if the hardware lets a secondary serial port (Serial2, Serial3) with the target's
+ * pins targetRxPin/targetTxPin ever run protocol: GPS and Scorpion need a pin that can receive,
+ * HoTT a TX pin that can also receive (half-duplex). Assigning outputs doesn't change the answer.
+ */
+bool isSecondarySerialProtocolPossible(int8_t targetRxPin, int8_t targetTxPin, uint8_t protocol);
+#endif
+
 #endif
