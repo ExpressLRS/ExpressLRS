@@ -10,7 +10,7 @@
 
 static const lora_rate_t fsk_rate = {1000, 0, 0, 8, 0, 1000};
 
-static void fsk_whiten(uint8_t *data) {                     /* PN9, chip default seed */
+static void HOT fsk_whiten(uint8_t *data) {                     /* PN9, chip default seed */
     unsigned r = 0x100;
     for (unsigned i = 0; i < FSK_DATA * 8; i++) {
         data[i / 8] ^= (r & 1) << (7 - i % 8);
@@ -19,7 +19,7 @@ static void fsk_whiten(uint8_t *data) {                     /* PN9, chip default
 }
 
 /* Angle in 1/65536 turn, max error 0.25 degrees */
-static inline uint16_t fsk_angle(int32_t x, int32_t y) {
+static inline __attribute__((always_inline)) uint16_t fsk_angle(int32_t x, int32_t y) {
     const uint32_t ax = abs(x), ay = abs(y);
     if (!(ax | ay)) return 0;
     const bool swap = ay > ax;
@@ -47,7 +47,7 @@ static inline __attribute__((always_inline)) void fsk_phase(const uint32_t *w, u
 }
 
 /* phase[t] = unwrapped phase in us t, going on from phase[-1] */
-static void fsk_demod(const uint32_t *w, unsigned us, unsigned bin, int32_t *phase) {
+static void HOT fsk_demod(const uint32_t *w, unsigned us, unsigned bin, int32_t *phase) {
     switch (bin & 3) {              /* four copies so the fold's choice is made at compile time */
     case 0: fsk_phase(w, us, bin, 0, phase); break;
     case 1: fsk_phase(w, us, bin, 1, phase); break;
@@ -59,7 +59,7 @@ static void fsk_demod(const uint32_t *w, unsigned us, unsigned bin, int32_t *pha
 /* Finds the preamble that starts in [from, to) us and has the sync word after it, and reads the bytes that follow.
  * A sync word that begins with 01.. looks like more preamble, so only both together tell where a packet starts.
  * Returns that in 1/12us, a bit being 40 of these, or -1. slope: the frequency error in 1/65536 turn per bit */
-static int fsk_decode(const int32_t *phase, unsigned from, unsigned to, unsigned sync, unsigned bytes, uint8_t *data, int32_t *slope) {
+static int HOT fsk_decode(const int32_t *phase, unsigned from, unsigned to, unsigned sync, unsigned bytes, uint8_t *data, int32_t *slope) {
     int32_t best = 5000;                                    /* a clean bit moves +-21845 */
     int at = -1;
     const auto P = [&](unsigned q) { return phase[q / 12] + (phase[q / 12 + 1] - phase[q / 12]) * (int32_t)(q % 12) / 12; };

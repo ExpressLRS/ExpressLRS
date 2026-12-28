@@ -297,7 +297,9 @@ bool hardware_init(EspFlashStream &strmFlash)
     {
 #if defined(RADIO_ESPSDR)
         // This radio needs no pins, so a plain ESP32 board works without a layout
-        deserializeJson(doc, R"({"serial_rx":3,"serial_tx":1,"power_min":0,"power_max":0,"power_default":0})");
+        doc["serial_rx"] = RX;
+        doc["serial_tx"] = TX;
+        doc["power_min"] = doc["power_max"] = doc["power_default"] = 0;
 #else
         return false;
 #endif

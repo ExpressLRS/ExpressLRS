@@ -5,7 +5,11 @@
 #include "fsk.h"
 #include "lora.h"
 #include "OTA.h"
+#if defined(PLATFORM_ESP32_S3)
+#include "radio_esp32s3.h"
+#else
 #include "radio_esp32.h"
+#endif
 #include <esp_intr_alloc.h>
 #include <esp_random.h>
 #include <esp_wifi.h>
@@ -109,10 +113,16 @@ static bool stream_wait() {
     return false;
 }
 
+/* With a link, the packet is on the current channel or, if the TOCK is still to come, on the next */
+static unsigned allowed_bins() {
+    const auto bin = [](uint32_t freq) { return 1u << (-(int)lroundf(freq * (float)(FREQ_STEP / 1e6) - LO_MHZ - 0.4f) & 15); };
+    return Radio.ReplyFreq ? bin(Radio.currFreq) | bin(Radio.ReplyFreq) : 0xffff;
+}
+
 /* RAW: from where the recording starts. FULL: measures timing and frequency. FAST: timing only, which every packet
  * needs: ELRS transmitters send up to ~7us early or late */
 enum { LORA_RAW, LORA_FULL, LORA_FAST };
-static bool lora_receive(int mode, uint32_t at, unsigned count, lora_rx_t *rx) {
+static bool HOT lora_receive(int mode, uint32_t at, unsigned count, lora_rx_t *rx) {
     while (st.state == ST_ARMED)
         if (!stream_wait()) return false;
     if (mode == LORA_RAW) at = st.t0 + CYC_US;
@@ -128,7 +138,7 @@ static bool lora_receive(int mode, uint32_t at, unsigned count, lora_rx_t *rx) {
         const uint32_t *w = BANK(u & 1);
         if (!u) {
             const unsigned from = begin / 16 + 1, us = (split - m) * 16 / 13, room = st.size / 16 - 20 - from, span = us < room ? us : room;
-            rx->bin = lora_find_bin(w, from, from + span, span / 12 | 1);
+            rx->bin = lora_find_bin(w, from, from + span, span / 12 | 1, allowed_bins());
             lora_channel(rx->bin);
         }
         while (m < count) {
@@ -192,7 +202,7 @@ static inline __attribute__((always_inline)) void send_step(int32_t frequency) {
     tone(step);
 }
 
-static void IRAM_ATTR __attribute__((noinline)) send_chirp(int value, unsigned count, int dir) {
+static void HOT send_chirp(int value, unsigned count, int dir) {
     const int n = L.n, half = 1363149 / n / 2;          /* 812.5kHz is 20.8 tone steps, Q16 */
     for (unsigned i = 0; i < count; i++) {
         send_step(dir * half * (2 * (int)((i + value) & (n - 1)) + 1 - n));
@@ -211,7 +221,7 @@ static void send_chirps(const uint8_t *values, int up) {
     for (unsigned k = 0; k < L.symbols; k++) send_chirp(values[k], L.n, up);
 }
 
-static void IRAM_ATTR __attribute__((noinline)) send_bits(const uint8_t *data, unsigned bits) {
+static void HOT send_bits(const uint8_t *data, unsigned bits) {
     for (unsigned i = 0; i < bits * 4; i++) {           /* a bit is 800 cycles */
         send_step(data[i / 32] >> (7 - i / 4 % 8) & 1 ? 167772 : -167772);      /* 100kHz is 2.56 tone steps, Q16 */
         mod.at += 200;
@@ -325,7 +335,7 @@ static void lora_track(uint32_t anchor) {
 
 /* Phases of us microseconds from the start of the recording. That is at most one ring long: reading a unit takes longer
  * than recording one, so no bank may be used twice */
-static bool fsk_receive(int32_t *phase, unsigned us) {
+static bool HOT fsk_receive(int32_t *phase, unsigned us) {
     while (st.state == ST_ARMED)
         if (!stream_wait()) return false;
     unsigned bin = 0, t = 0;
@@ -334,7 +344,7 @@ static bool fsk_receive(int32_t *phase, unsigned us) {
         while (st.unit <= u)
             if (!stream_wait()) return false;
         const uint32_t *w = BANK(u & 1);
-        if (!u) bin = lora_find_bin(w, 20, st.size / 16 - 4, st.size / 200);
+        if (!u) bin = lora_find_bin(w, 20, st.size / 16 - 4, st.size / 200, allowed_bins());
         if (u) {                        /* this one began in the other bank */
             uint32_t both[16];
             for (unsigned i = 0; i < 16; i++) both[i] = BANK((t * 16 + i < st.edge[u]) ^ (u & 1))[t * 16 + i];
@@ -367,7 +377,7 @@ static void fsk_track(uint32_t anchor) {
     };
     accepted = millis();
     arm();
-    for (unsigned tried = 1; miss < 300 && !config_changed() && millis() - accepted < FOREIGN_MS; tried++) {
+    for (unsigned tried = 1; miss < 50 && !config_changed() && millis() - accepted < FOREIGN_MS; tried++) {
         const bool began = fsk_receive(phase, 505);
         const uint32_t t0 = st.t0, start = anchor;
         if (tried % 16 == 0) gain_track(BANK(0));
@@ -453,7 +463,12 @@ bool ESPSDRDriver::Begin() {
     chips = (chip_t *)malloc(CHIPS_MAX * sizeof(chip_t));
     lora_state = (lora_state_t *)calloc(1, sizeof(lora_state_t));
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    cfg.static_rx_buf_num = 4;
+    /* It never sends or receives anything, so spare the memory */
+    cfg.static_rx_buf_num = 2;
+    cfg.tx_buf_type = 1;                /* dynamic */
+    cfg.static_tx_buf_num = 0;
+    cfg.dynamic_tx_buf_num = 16;
+    cfg.ampdu_rx_enable = cfg.ampdu_tx_enable = 0;
     if (!chips || !lora_state || esp_wifi_init(&cfg) != ESP_OK || esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK ||
         esp_wifi_set_mode(WIFI_MODE_NULL) != ESP_OK || esp_wifi_start() != ESP_OK) {
         give_back();
@@ -490,6 +505,7 @@ void ESPSDRDriver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t freq, uin
     PayloadLength = _PayloadLength;
     IQinverted = InvertIQ;
     currFreq = freq;
+    ReplyFreq = 0;
     const lora_rate_t *found = NULL;
     if (RadioBandMod::isLoRa(modulation))
         for (const lora_rate_t &r : lora_rates)

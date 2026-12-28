@@ -20,7 +20,7 @@ public:
     volatile uint32_t TockDelay = 1700;
     volatile uint32_t LastPacketEnd;
     volatile uint32_t ReplyDelay = 900;         // us from the end of a packet to the reply
-    uint32_t ReplyFreq;
+    volatile uint32_t ReplyFreq;                // of the next packet, 0 without a link
 
     bool Begin();
     void End();

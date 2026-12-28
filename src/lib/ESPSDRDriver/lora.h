@@ -7,14 +7,18 @@
 #pragma once
 #pragma GCC optimize("O3")
 #pragma GCC optimize("no-schedule-insns")   /* scheduling before register allocation spills: 340 cycles/chip instead of 255, of 295 available */
+#include <esp_attr.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* In RAM: the ESP32-S3 has half the instruction cache of the ESP32, too little for the decoder */
+#define HOT IRAM_ATTR __attribute__((noinline))
+
 #define LORA_RING 8192u         /* samples; must divide 65536 */
 
-static const int8_t k_cos[16] = {127, 117, 90, 49, 0, -49, -90, -117, -127, -117, -90, -49, 0, 49, 90, 117};
+static const DRAM_ATTR int8_t k_cos[16] = {127, 117, 90, 49, 0, -49, -90, -117, -127, -117, -90, -49, 0, 49, 90, 117};
 
 /* Samples 4, 8, 12 apart share DFT twiddles up to a power of i: x + iy = a + (-i)^r b + (-1)^r c + i^r d.
  * Offset-binary fields let I and Q be summed without sign extension. */
@@ -33,11 +37,12 @@ static inline __attribute__((always_inline)) void k_fold(const uint32_t *w, unsi
 /* LO leakage: a constant that lands on bin 0. Learned while other bins carry the packet. */
 static int32_t k_dc_re, k_dc_im;
 
-static unsigned lora_find_bin(const uint32_t *w, unsigned from, unsigned to, unsigned step) {
+static unsigned HOT lora_find_bin(const uint32_t *w, unsigned from, unsigned to, unsigned step, unsigned allowed) {
     uint32_t e[16] = {0}, best = 0;
     int32_t dr = 0, di = 0, blocks = 0;
     unsigned at = 0;
     for (unsigned t = from; t < to; t += step, blocks++) {
+        uint32_t now[16], sum = 1;
         for (unsigned r = 0; r < 4; r++) {
             int32_t x[4], y[4];
             for (unsigned j = 0; j < 4; j++) {
@@ -56,12 +61,13 @@ static unsigned lora_find_bin(const uint32_t *w, unsigned from, unsigned to, uns
             }
             for (unsigned m = 0; m < 4; m++) {
                 const int32_t a = X[m] >> 9, b = Y[m] >> 9;
-                e[r + 4 * m] += a * a + b * b;
+                sum += now[r + 4 * m] = a * a + b * b;
             }
         }
+        for (unsigned k = 0; k < 16; k++) e[k] += (now[k] << 6) / sum;     /* one vote each: bursts of Wi-Fi are louder */
     }
     for (unsigned k = 0; k < 16; k++)
-        if (e[k] > best) { best = e[k]; at = k; }
+        if (allowed >> k & 1 && e[k] >= best) { best = e[k]; at = k; }
     if (at && blocks) {
         k_dc_re += (dr / blocks - k_dc_re) / 16;
         k_dc_im += (di / blocks - k_dc_im) / 16;
@@ -107,7 +113,7 @@ typedef struct {
 static lora_state_t *lora_state;
 #define L (*lora_state)
 
-static void lora_set_cfo(int cfo_q8) {
+static void HOT lora_set_cfo(int cfo_q8) {
     L.cfo_q8 = cfo_q8;
     for (unsigned i = 0; i < L.n; i++) {
         const unsigned a = (unsigned)((int32_t)i * cfo_q8 >> L.rate->sf) & 255;
@@ -165,7 +171,7 @@ typedef struct { int32_t c[4], s[4]; } lora_rot_t;
 static lora_rot_t lora_rot[16];
 static int32_t lora_dc_re, lora_dc_im;
 
-static void lora_channel(unsigned bin) {
+static void HOT lora_channel(unsigned bin) {
     for (unsigned p = 0; p < 16; p++)
         for (unsigned j = 0; j < 4; j++) {
             lora_rot[p].c[j] = k_cos[bin * (p + j) & 15];
@@ -198,7 +204,7 @@ static inline __attribute__((always_inline)) void lora_chips_r(const uint32_t *r
     }
 }
 
-static void lora_chips(const uint32_t *ring, uint32_t first_q16, unsigned m, unsigned end, unsigned bin,
+static void HOT lora_chips(const uint32_t *ring, uint32_t first_q16, unsigned m, unsigned end, unsigned bin,
                        int32_t conj, chip_t *out) {
     switch (bin & 3) {
     case 0: lora_chips_r(ring, first_q16, m, end, 0, conj, out); break;
@@ -210,7 +216,7 @@ static void lora_chips(const uint32_t *ring, uint32_t first_q16, unsigned m, uns
 
 /* Dechirp the symbol at c into L.z and transform it; output is in bit-reversed order. Radix 4 first, and a
  * radix 2 pass at the end if the spreading factor is odd. conj -1: mirror first, turning down into up. */
-static void lora_fft(const chip_t *c, int32_t conj) {
+static void HOT lora_fft(const chip_t *c, int32_t conj) {
     const unsigned n = L.n;
     for (unsigned i = 0; i < n; i++) {
         const int32_t a = c[i].re, b = c[i].im * conj, p = L.ref[i].re, q = L.ref[i].im;
@@ -254,12 +260,12 @@ static inline __attribute__((always_inline)) int32_t lora_mag(unsigned i) {
     return a > b ? a + (b * 3 >> 3) : b + (a * 3 >> 3);
 }
 
-static void lora_symbol(const chip_t *c, int32_t conj, int32_t *mag) {
+static void HOT lora_symbol(const chip_t *c, int32_t conj, int32_t *mag) {
     lora_fft(c, conj);
     for (unsigned i = 0; i < L.n; i++) mag[L.rev[i]] = lora_mag(i);
 }
 
-static int lora_peak(const int32_t *mag) {
+static int HOT lora_peak(const int32_t *mag) {
     uint64_t sum = 0;
     unsigned at = 0;
     for (unsigned i = 0; i < L.n; i++) {
@@ -308,7 +314,7 @@ typedef struct {
 } lora_rx_t;
 
 /* Tone of a pure peak between bins, 1/256 bin, signed */
-static int lora_tone(const int32_t *mag) {
+static int HOT lora_tone(const int32_t *mag) {
     const unsigned n = L.n;
     unsigned at = 0;
     for (unsigned i = 0; i < n; i++)
@@ -318,7 +324,7 @@ static int lora_tone(const int32_t *mag) {
     return ((at < n / 2 ? (int)at : (int)at - (int)n) << 8) + (r > l ? frac : -frac);
 }
 
-static int lora_late(const chip_t *c) {
+static int HOT lora_late(const chip_t *c) {
     int32_t *const mag = L.mag, *const sum = L.sum;
     const unsigned n = L.n;
     memset(sum, 0, n * sizeof(sum[0]));
@@ -334,7 +340,7 @@ static int lora_late(const chip_t *c) {
  * tones late - freq. A late window splits every chirp into two parts that cancel at half a chip, while a
  * frequency error does not, so the two must be told apart. Results in 1/256 chip and bin; freq is on top
  * of L.cfo_q8. */
-static void lora_offsets(const chip_t *c, int *late, int *freq) {
+static void HOT lora_offsets(const chip_t *c, int *late, int *freq) {
     int32_t *const mag = L.mag, *const sum = L.sum;
     const unsigned n = L.n;
     const int known = L.cfo_q8, up = lora_late(c);
@@ -364,12 +370,12 @@ static void lora_encode(const uint8_t *packet, uint8_t *values) {
     }
 }
 
-static void lora_decode_begin() {
+static void HOT lora_decode_begin() {
     memset(L.soft, 0, sizeof(L.soft));
     L.done = L.done_bits = L.peak = L.total = 0;
 }
 
-static bool lora_decode_symbol(const chip_t *c, unsigned have) {
+static bool HOT lora_decode_symbol(const chip_t *c, unsigned have) {
     int32_t *const mag = L.mag, (*const soft)[8] = L.soft;
     const unsigned n = L.n, k = L.done, t = L.done_bits;
     if (k == L.symbols || L.data_at + (k + 1) * n > have) return false;
@@ -396,7 +402,7 @@ static bool lora_decode_symbol(const chip_t *c, unsigned have) {
 
 /* Finish what lora_decode_begin() began. c: L.chips chips, starting LORA_LEAD symbols before the sync word, less
  * than half a chip off */
-static void lora_decode(const chip_t *c, lora_result_t *out) {
+static void HOT lora_decode(const chip_t *c, lora_result_t *out) {
     int32_t (*const soft)[8] = L.soft;
     while (lora_decode_symbol(c, L.chips));
     out->errs = 0;
