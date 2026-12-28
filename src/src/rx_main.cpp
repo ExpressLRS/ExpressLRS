@@ -22,6 +22,7 @@
 #include "rx-serial/SerialSUMD.h"
 #include "rx-serial/SerialAirPort.h"
 #include "rx-serial/SerialHoTT_TLM.h"
+#include "rx-serial/SerialSRXL2.h"
 #include "rx-serial/SerialScorpion_TLM.h"
 #include "rx-serial/SerialMavlink.h"
 #include "rx-serial/SerialTramp.h"
@@ -112,6 +113,7 @@ RXEndpoint crsfReceiver;
 RXOTAConnector otaConnector;
 
 bool crsfBatterySensorDetected = false;
+bool srxl2BatterySensorDetected = false;
 bool crsfBaroSensorDetected = false;
 
 extern bool webserverPreventAutoStart;
@@ -848,6 +850,9 @@ void ICACHE_RAM_ATTR TentativeConnection(unsigned long now)
     PFDloop.reset();
     setConnectionState(tentative);
     connectionHasModelMatch = false;
+#if defined(PLATFORM_ESP32)
+    SerialSRXL2::onRFReset();
+#endif
     ChannelDataReset();
     OtaResetChannelDataComplete();
     RXtimerState = tim_disconnected;
@@ -1407,6 +1412,25 @@ static void setupSerial()
         serialIO = new SerialNOOP();
         return;
     }
+    if (isSRXL2Selected(0, config.GetSerialProtocol(), 0, firmwareOptions.is_airport))
+    {
+        BackpackOrLogStrm = new NullStream();
+#if defined(PLATFORM_ESP32)
+        if (isValidSRXL2Pin(0, config.GetSerialProtocol(), config.GetSerial1Protocol(), firmwareOptions.is_airport,
+                [](uint8_t ch) { return config.GetPwmChannel(ch)->getMode(); }))
+        {
+            // SRXL2 owns UART startup so Serial.begin must not drive its shared wire.
+#if defined(ARDUINO_CORE_INVERT_FIX)
+            uart_set_line_inverse(0, UART_SIGNAL_INV_DISABLE);
+#endif
+            serialBaud = 115200;
+            serialIO = new SerialSRXL2(&SERIAL_PROTOCOL_TX, &SERIAL_PROTOCOL_RX, serialTxPin, 0);
+            return;
+        }
+#endif
+        serialIO = new SerialNOOP();
+        return;
+    }
     if (config.GetSerialProtocol() == PROTOCOL_CRSF || config.GetSerialProtocol() == PROTOCOL_INVERTED_CRSF || firmwareOptions.is_airport)
     {
         serialBaud = firmwareOptions.uart_baud;
@@ -1562,6 +1586,13 @@ static void serialShutdown()
 void reconfigureSerial()
 {
     serialShutdown();
+#if defined(PLATFORM_ESP32)
+    const auto secondary = config.GetSerial1Protocol();
+    // The primary reconfigures first, so release an outgoing Serial2 SRXL2 driver before moving it.
+    if (!isSRXL2Selected(1, 0, secondary, false) && SerialSRXL2::ownsPort(1) &&
+        isSRXL2Selected(0, config.GetSerialProtocol(), secondary, firmwareOptions.is_airport))
+        serial1Port.shutdown();
+#endif
     setupSerial();
 }
 

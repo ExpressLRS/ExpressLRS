@@ -11,6 +11,7 @@
 #include "SerialScorpion_TLM.h"
 #include "SerialSmartAudio.h"
 #include "SerialSUMD.h"
+#include "SerialSRXL2.h"
 #include "SerialTramp.h"
 
 SecondarySerial serial1Port(Serial1, 1, "Serial2", somSerial1RX, somSerial1TX,
@@ -106,6 +107,13 @@ SerialIO *SecondarySerial::startProtocol(eSerial1Protocol protocol, int8_t rxPin
         case PROTOCOL_SERIAL1_SCORPION_TLM:
             uart.begin(38400, SERIAL_8N1, rxPin, txPin, false);
             return new SerialScorpion_TLM(uart, uart);
+        case PROTOCOL_SERIAL1_SRXL2:
+        case PROTOCOL_SERIAL1_SRXL2_AIR:
+            if (uartNum != 1 || isSRXL2Selected(0, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport) ||
+                !isValidSRXL2Pin(1, config.GetSerialProtocol(), protocol, firmwareOptions.is_airport,
+                    [](uint8_t ch) { return config.GetPwmChannel(ch)->getMode(); }))
+                return nullptr;
+            return new SerialSRXL2(&uart, &uart, txPin, uartNum);
         default:
             return nullptr;
     }

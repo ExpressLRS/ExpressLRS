@@ -5,7 +5,8 @@ import {elrsState, saveOptionsAndConfig} from "../utils/state.js"
 import {
     PWM_MODE_SERIAL, PWM_MODE_SERIAL2RX, PWM_MODE_SERIAL2TX, PWM_MODE_SERIAL3RX, PWM_MODE_SERIAL3TX, pwmModeFromConfig
 } from "./connections-panel.js"
-import {SERIAL_OPTIONS1, SERIAL_OPTIONS2} from "../utils/globals.js"
+import {SERIAL_OPTIONS1, SERIAL_OPTIONS2, SERIAL_OPTIONS3} from "../utils/globals.js"
+import {showAlert} from "../utils/feedback.js"
 
 @customElement('serial-panel')
 class SerialPanel extends LitElement {
@@ -59,10 +60,14 @@ class SerialPanel extends LitElement {
                     ${this._hasSerial3() ? html`
                     <div class="mui-select">
                         <select name='serial2-protocol' @change=${this._updateSerial3}>
-                            ${_renderOptions(SERIAL_OPTIONS2, this.serial3Protocol)}
+                            ${_renderOptions(SERIAL_OPTIONS3, this.serial3Protocol)}
                         </select>
                         <label>Serial 3 Protocol</label>
                     </div>
+                    ` : ''}
+                    ${this._srxl2Selected() ? html`
+                    <p>CH3 throttle stop and failsafe use center for SRXL2 and minimum for SRXL2 Air.
+                        Disconnect the motor before changing modes.</p>
                     ` : ''}
                     ${this._displayBaudRate() ? html`
                     <div class="mui-textfield">
@@ -153,6 +158,7 @@ class SerialPanel extends LitElement {
     }
 
     _hasSerial2() {
+        if (elrsState.settings.has_serial1_pins) return true
         return this._hasSecondarySerial('serial1-protocol', PWM_MODE_SERIAL2RX, PWM_MODE_SERIAL2TX, 96)
     }
 
@@ -177,7 +183,7 @@ class SerialPanel extends LitElement {
         this.serial3Protocol = Number(e.target.value)
     }
 
-    // Serial2 and Serial3 use the same protocol list (SERIAL_OPTIONS2)
+    // Serial2 and Serial3 share the same stock protocol IDs.
     _secondaryProtocolIs(...protocols) {
         return protocols.includes(this.serial2Protocol) || protocols.includes(this.serial3Protocol)
     }
@@ -214,8 +220,20 @@ class SerialPanel extends LitElement {
         return this._configChanged() || this._optionsChanged()
     }
 
+    _srxl2Selected() {
+        return [11, 12].includes(this.serial1Protocol) || [13, 14].includes(this.serial2Protocol)
+    }
+
     _saveSerial(e) {
         e.preventDefault()
+        if (!this.isAirport && [11, 12].includes(this.serial1Protocol) && [13, 14].includes(this.serial2Protocol)) {
+            showAlert('error', 'Serial Protocol', 'Use SRXL2 on only one serial port.')
+            return
+        }
+        if (elrsState.settings.srxl2_uses_uart2 && this.serial3Protocol && this._srxl2Selected()) {
+            showAlert('error', 'Serial Protocol', 'Turn off Serial 3 before using SRXL2 on this receiver.')
+            return
+        }
         saveOptionsAndConfig({
                 options: {
                     'is-airport': this.isAirport,
