@@ -9,6 +9,9 @@
 #include "crsf_protocol.h"
 #include "device.h"
 #include "devWIFI.h"
+#if defined(USE_USB_JOYSTICK)
+#include "devUSBJoystick.h"
+#endif
 #include "SecondarySerial.h"
 
 #define NO_SERIALIO_INTERVAL 1000
@@ -64,6 +67,9 @@ void ICACHE_RAM_ATTR crsfRCFrameAvailable()
     {
         ctx.frameAvailable = true;
     }
+#if defined(USE_USB_JOYSTICK)
+    rxUSBJoystickFrameAvailable();
+#endif
 }
 
 void ICACHE_RAM_ATTR crsfRCFrameMissed()

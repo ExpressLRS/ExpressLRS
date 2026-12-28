@@ -1,3 +1,5 @@
+
+
 #include "config.h"
 #include "config_legacy.h"
 #include "common.h"
@@ -894,6 +896,8 @@ void RxConfig::Load()
         case 9: // fallthrough
         case 10:
             UpgradeEepromV9V10(version); break;
+        case 11:
+            UpgradeEepromV11(); break;
     }
     m_modified = EVENT_CONFIG_MODEL_CHANGED; // anything to force write
     Commit();
@@ -1093,6 +1097,14 @@ void RxConfig::UpgradeEepromV9V10(uint8_t ver)
     }
     for (unsigned ch=0; ch<16; ++ch)
         PwmConfigV9(&old.pwmChannels[ch], &m_config.pwmChannels[ch]);
+}
+
+void RxConfig::UpgradeEepromV11()
+{
+    v11_rx_config_t old;
+    m_eeprom->Get(0, old);
+    memcpy(&m_config, &old, sizeof(old));
+    m_config.version = RX_CONFIG_VERSION | RX_CONFIG_MAGIC;
 }
 
 /**
@@ -1330,6 +1342,14 @@ RxConfig::SetDefaults(bool commit)
 
     m_config.teamraceChannel = AUX7; // CH11
 
+    for (uint8_t ch = 0; ch < ARRAY_SIZE(m_config.usbJoystick); ++ch)
+    {
+        rx_config_usb_joystick_t mapping {};
+        mapping.val.type = ch < 8 ? USB_JOYSTICK_MAPPING_AXIS : USB_JOYSTICK_MAPPING_BUTTON;
+        mapping.val.axis = ch < 8 ? ch : 0;
+        m_config.usbJoystick[ch].raw = mapping.raw;
+    }
+
     if (commit)
     {
         // Prevent rebinding to the flashed UID on first boot
@@ -1380,6 +1400,15 @@ RxConfig::SetPwmChannelRaw(uint8_t ch, uint32_t raw)
 
     pwm->raw = raw;
     m_modified |= EVENT_CONFIG_PWM_CHANGE;
+}
+
+void RxConfig::SetUSBJoystickChannelRaw(uint8_t ch, uint16_t raw)
+{
+    if (ch >= ARRAY_SIZE(m_config.usbJoystick) || m_config.usbJoystick[ch].raw == raw)
+        return;
+
+    m_config.usbJoystick[ch].raw = raw;
+    m_modified |= EVENT_CONFIG_MODEL_CHANGED;
 }
 
 void
