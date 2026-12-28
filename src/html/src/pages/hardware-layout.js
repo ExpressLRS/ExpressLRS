@@ -24,15 +24,19 @@ export class HardwareLayout extends LitElement {
             <div class="hardware-layout">
                 <div class="mui-panel mui--text-title">Hardware Layout</div>
                 <div class="mui-panel">
-                    Upload target configuration (remember to press "Save Target Configuration" at the bottom of the page):
+                    Upload target configuration (remember to press "Save Target Configuration" at the bottom of the page),
+                    or download the active one:
                     <p>
-                    <file-drop id="filedrag" label="Upload" @file-drop=${this._onFileDrop}>or drop files here</file-drop>
+                    <file-drop id="filedrag" label="Upload" @file-drop=${this._onFileDrop}>
+                        <a slot="actions" class="mui-btn mui-btn--small mui-btn--primary" href="/hardware.json" download>Download</a>
+                        or drop files here
+                    </file-drop>
                 </div>
                 <div class="mui-panel">
                     <div class="mui-panel warning-bg hardware-customised-warning" ?hidden="${!this.customised}">
                         This hardware configuration has been customized. This can be safely ignored if this is a custom hardware
                         build or for testing purposes.<br>
-                        You can <a download href="/hardware.json">download</a> the configuration or
+                        You can download the configuration or
                         <a href="/reset?hardware" @click="${postWithFeedback('Hardware Configuration Reset', 'Reset failed', '/reset?hardware')}">reset</a>
                         to pre-configured defaults and reboot.
                     </div>
