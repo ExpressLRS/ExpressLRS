@@ -22,17 +22,33 @@ constexpr auto SBUS_CALLBACK_INTERVAL_MS = 9;
 
 uint32_t SerialSBUS::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData)
 {
-    static auto sendPackets = false;
-    bool effectivelyFailsafed = failsafe || (!connectionHasModelMatch) || (!teamraceHasModelMatch);
-    if ((effectivelyFailsafed && config.GetFailsafeMode() == FAILSAFE_NO_PULSES) || (!sendPackets && connectionState != connected))
+    const bool effectivelyFailsafed = failsafe || !connectionHasModelMatch || !teamraceHasModelMatch;
+    if (effectivelyFailsafed)
     {
-        return UNCONNECTED_CALLBACK_INTERVAL_MS;
+        // Without a position to hold, send nothing so the flight controller sees no receiver
+        if (config.GetFailsafeMode() == FAILSAFE_NO_PULSES || !hasHeldChannels)
+        {
+            return UNCONNECTED_CALLBACK_INTERVAL_MS;
+        }
     }
-    sendPackets = true;
-
-    if ((!frameAvailable && !frameMissed && !effectivelyFailsafed) || _outputPort->availableForWrite() < 25)
+    else if (!frameAvailable && !frameMissed)
     {
         return DURATION_IMMEDIATELY;
+    }
+
+    if (_outputPort->availableForWrite() < 25)
+    {
+        return DURATION_IMMEDIATELY;
+    }
+
+    if (effectivelyFailsafed)
+    {
+        channelData = heldChannels;
+    }
+    else
+    {
+        memcpy(heldChannels, channelData, sizeof(heldChannels));
+        hasHeldChannels = true;
     }
 
     // TODO: if failsafeMode == FAILSAFE_SET_POSITION then we use the set positions rather than the last values
