@@ -264,7 +264,7 @@ uint16_t prep_number(int32_t number, uint8_t digits, uint8_t power)
         if (abs_number < 1000) {
             res = abs_number<<1;
         } else if (abs_number < 10240) {
-            res = ((abs_number / 1000)<<1)|0x1;
+            res = ((abs_number / 10)<<1)|0x1;
         } else { // transmit max possible value (0x3FF x 10^1 = 10230)
             res = 0x7FF;
         }
