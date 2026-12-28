@@ -1,7 +1,6 @@
 #pragma once
 
-#include "SerialIO.h"
-#include "device.h"
+#include "SerialEscTelemetry.h"
 
 #include <cstddef>
 
@@ -11,13 +10,11 @@ class SerialScorpionTlmTestAccess;
 
 // Receive-only bridge for unsolicited Scorpion Tribunus telemetry.
 // Valid ESC frames are translated to standard CRSF telemetry frames.
-class SerialScorpion_TLM final : public SerialIO
+class SerialScorpion_TLM final : public SerialEscTelemetry
 {
 public:
-    explicit SerialScorpion_TLM(Stream &outputPort, Stream &inputPort) : SerialIO(&outputPort, &inputPort) {}
+    explicit SerialScorpion_TLM(Stream &outputPort, Stream &inputPort) : SerialEscTelemetry(&outputPort, &inputPort) {}
     ~SerialScorpion_TLM() override = default;
-
-    uint32_t sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData) override { return DURATION_IMMEDIATELY; }
 
 private:
     friend class SerialScorpionTlmTestAccess;
@@ -29,21 +26,12 @@ private:
     static constexpr uint32_t PARTIAL_FRAME_TIMEOUT_MS = 50;
     static_assert(CRC_OFFSET + sizeof(uint16_t) == FRAME_LENGTH, "Invalid Scorpion frame layout");
 
-    static constexpr uint8_t RPM_SOURCE_ID = 0;           // Motor 1
-    static constexpr uint8_t TEMPERATURE_SOURCE_ID = 0;   // FC / all ESCs
-    static constexpr uint8_t BEC_VOLTAGE_SOURCE_ID = 129; // Volt sensor 1
-
-    struct DecodedData
+    // Fields that are decoded but not sent as telemetry.
+    struct ExtraData
     {
         uint32_t timestampMs = 0;                  // ESC timestamp in milliseconds
         uint16_t throttlePermille = 0;             // 0.1 percent
-        uint16_t currentDeciAmps = 0;              // 0.1 ampere
-        uint16_t voltageDeciVolts = 0;             // 0.1 volt
-        uint16_t consumedMah = 0;                  // milliampere-hour
-        uint16_t temperatureDeciCelsius = 0;       // 0.1 degree Celsius
         uint16_t pwmPermille = 0;                  // 0.1 percent
-        uint16_t becMillivolts = 0;                // millivolt
-        uint32_t rpm = 0;                          // revolutions per minute
         uint8_t status = 0;                        // ESC status value
     };
 
@@ -53,14 +41,7 @@ private:
     void processByte(uint8_t value);
     bool validateFrame() const;
     void decodeFrame();
-    void scheduleTelemetry();
 
-    void sendCRSFbattery();
-    void sendCRSFrpm();
-    void sendCRSFtemp();
-    void sendCRSFbecVoltage();
-
-    static uint16_t readU16LE(const uint8_t *data);
     static uint32_t readU24LE(const uint8_t *data);
     static uint16_t calculateCrc(const uint8_t *data, size_t length);
     static bool partialFrameTimedOut(uint32_t now, uint32_t lastReceived);
@@ -69,10 +50,8 @@ private:
     uint8_t framePosition = 0;
 
     uint32_t lastReceivedByteMs = 0;
-    uint32_t validFrameCount = 0;
-    bool sendTemperatureNext = true;
 
-    DecodedData decoded;
+    ExtraData extra;
 };
 
 #endif
