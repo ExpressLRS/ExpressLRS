@@ -6,10 +6,12 @@ export function _(el) {
     return document.getElementById(el)
 }
 
-export function _renderOptions(options, selected) {
+// unavailable: optional bitmask, bit n greys out option n (except the selected one, so it stays visible)
+export function _renderOptions(options, selected, unavailable = 0) {
     return options.map(
         (label, index) => html`
-            <option .value="${index.toString()}" ?selected="${index === selected}">${label}</option>
+            <option .value="${index.toString()}" ?selected="${index === selected}"
+                    ?disabled="${index !== selected && ((unavailable >>> index) & 1) === 1}">${label}</option>
         `
     )
 }

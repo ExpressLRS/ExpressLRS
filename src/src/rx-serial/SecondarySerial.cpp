@@ -59,8 +59,12 @@ bool SecondarySerial::hasRequiredPins(eSerial1Protocol protocol, int8_t rxPin, i
             // RX is required. GPS also uses TX when assigned, to configure the module (UBX, baud, rate),
             // but detects baud rate and NMEA/UBX by listening alone. Scorpion only receives.
             return rxPin != UNDEF_PIN;
+        case PROTOCOL_SERIAL1_HOTT_TLM:
+            // Half-duplex on the TX pin, which must also be able to receive
+            return txPin != UNDEF_PIN && !isOutputOnlyPin(txPin);
         default:
-            // Transmit only (SBUS, SUMD, DisplayPort) or half-duplex on the TX pin (HoTT, Tramp, SmartAudio)
+            // Transmit only (SBUS, SUMD, DisplayPort). Tramp and SmartAudio release the TX pin
+            // between frames, but never read the VTX's replies, so they work on output-only pins too.
             return txPin != UNDEF_PIN;
     }
 }

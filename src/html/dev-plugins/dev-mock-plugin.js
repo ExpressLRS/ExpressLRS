@@ -76,6 +76,7 @@ export function devMockPlugin() {
             'serial-protocol': 1,
             'serial1-protocol': 0,
             'serial2-protocol': 0,
+            'serial2-unavailable': 1 << 7, // HoTT, as on a port with output-only pins
             'sbus-failsafe': 0,
             "pwm": [
                 {"config": 0, "pin": 0, "features": 12},

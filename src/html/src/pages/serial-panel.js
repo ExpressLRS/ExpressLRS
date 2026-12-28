@@ -51,7 +51,7 @@ class SerialPanel extends LitElement {
                     ${this._hasSerial2() ? html`
                     <div class="mui-select">
                         <select name='serial1-protocol' @change=${this._updateSerial2}>
-                            ${_renderOptions(SERIAL_OPTIONS2, this.serial2Protocol)}
+                            ${_renderOptions(SERIAL_OPTIONS2, this.serial2Protocol, elrsState.config['serial1-unavailable'])}
                         </select>
                         <label>Serial 2 Protocol</label>
                     </div>
@@ -59,7 +59,7 @@ class SerialPanel extends LitElement {
                     ${this._hasSerial3() ? html`
                     <div class="mui-select">
                         <select name='serial2-protocol' @change=${this._updateSerial3}>
-                            ${_renderOptions(SERIAL_OPTIONS2, this.serial3Protocol)}
+                            ${_renderOptions(SERIAL_OPTIONS2, this.serial3Protocol, elrsState.config['serial2-unavailable'])}
                         </select>
                         <label>Serial 3 Protocol</label>
                     </div>
