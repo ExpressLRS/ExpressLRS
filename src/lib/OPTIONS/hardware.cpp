@@ -267,6 +267,12 @@ static void hardware_LoadFieldsFromDoc(JsonDocument &doc)
             }
         }
     }
+
+    // hardware.json can be uploaded with any content, the servo output code only has room for this many
+    if (hardware[HARDWARE_pwm_outputs_count].int_value > HARDWARE_MAX_PWM_OUTPUTS)
+    {
+        hardware[HARDWARE_pwm_outputs_count].int_value = HARDWARE_MAX_PWM_OUTPUTS;
+    }
 }
 
 bool hardware_init(EspFlashStream &strmFlash)

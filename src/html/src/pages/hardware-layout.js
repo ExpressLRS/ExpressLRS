@@ -1,6 +1,6 @@
 import {html, LitElement, nothing} from 'lit'
 import {customElement, state} from 'lit/decorators.js'
-import {loadJSON, postWithFeedback, saveJSONWithReboot} from '../utils/feedback.js'
+import {loadJSON, postWithFeedback, saveJSONWithReboot, showAlert} from '../utils/feedback.js'
 import '../components/filedrag.js'
 import HARDWARE_SCHEMA from '../utils/hardware-schema.js'
 import {_arrayInput, _floatInput, _intInput, _uintInput} from "../utils/libs.js"
@@ -167,10 +167,29 @@ export class HardwareLayout extends LitElement {
         this.currentHardwareJson = this._serializeCurrentConfig()
     }
 
+    // The firmware reads these arrays without checking how many values they hold.
+    // minItems is a number, or the id of the array this one has to be at least as long as.
+    _arrayLengthError(config) {
+        for (const section of this.constructor.SCHEMA) {
+            for (const row of section.rows) {
+                const min = typeof row.minItems === 'string' ? config[row.minItems]?.length : row.minItems
+                if (config[row.id]?.length < min) {
+                    return `${section.title}: "${row.label}" needs at least ${min} values`
+                }
+            }
+        }
+    }
+
     _submitConfig() {
         const body = this.currentHardwareJson
+        const config = JSON.parse(body)
+        const error = this._arrayLengthError(config)
+        if (error) {
+            showAlert('error', 'Invalid Hardware Layout', error)
+            return false
+        }
         // Use shared helper that prompts for reboot on success
-        saveJSONWithReboot('Upload Succeeded', 'Upload Failed', '/hardware.json', {...JSON.parse(body), "customised": true}, () => {
+        saveJSONWithReboot('Upload Succeeded', 'Upload Failed', '/hardware.json', {...config, "customised": true}, () => {
             this.loadedHardwareJson = body
         })
         return false

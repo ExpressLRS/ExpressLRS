@@ -365,6 +365,7 @@ const HARDWARE_SCHEMA = [
                 id: 'power_values2',
                 label: 'Secondary Power Value(s)',
                 type: 'array',
+                minItems: 'power_values',
                 size: 40,
                 desc: 'Comma-separated list of values that set the power output (if using a DAC then these set the Semtech power output)'
             },
@@ -427,6 +428,7 @@ const HARDWARE_SCHEMA = [
                 id: 'joystick_values',
                 label: 'Values',
                 type: 'array',
+                minItems: 6,
                 size: 40,
                 desc: 'Comma-separated list of ADC values (12-bit) for UP, DOWN, LEFT, RIGHT, ENTER, IDLE'
             },
@@ -1114,6 +1116,7 @@ const HARDWARE_SCHEMA = [
                 id: 'vtx_amp_vpd_25mW',
                 label: '25mW VPD interpolation values',
                 type: 'array',
+                minItems: 4,
                 size: 40,
                 desc: '4 values for 5650, 5750, 5850, 5950 frequencies at 25mW'
             },
@@ -1121,6 +1124,7 @@ const HARDWARE_SCHEMA = [
                 id: 'vtx_amp_vpd_100mW',
                 label: '100mW VPD interpolation values',
                 type: 'array',
+                minItems: 4,
                 size: 40,
                 desc: '4 values for 5650, 5750, 5850, 5950 frequencies at 100mW'
             },
@@ -1128,6 +1132,7 @@ const HARDWARE_SCHEMA = [
                 id: 'vtx_amp_pwm_25mW',
                 label: '25mW PWM interpolation values',
                 type: 'array',
+                minItems: 4,
                 size: 40,
                 desc: '4 values for 5650, 5750, 5850, 5950 frequencies at 25mW'
             },
@@ -1135,6 +1140,7 @@ const HARDWARE_SCHEMA = [
                 id: 'vtx_amp_pwm_100mW',
                 label: '100mW PWM interpolation values',
                 type: 'array',
+                minItems: 4,
                 size: 40,
                 desc: '4 values for 5650, 5750, 5850, 5950 frequencies at 100mW'
             },
