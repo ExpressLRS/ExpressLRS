@@ -94,7 +94,6 @@ static int8Parameter luaSourceSysId = {
   STR_EMPTYSPACE
 };
 
-#if defined(PLATFORM_ESP32)
 static int8Parameter luaStsServoCount = {
   {"STS Servos", CRSF_UINT8},
   {
@@ -106,7 +105,6 @@ static int8Parameter luaStsServoCount = {
   },
   STR_EMPTYSPACE
 };
-#endif
 
 static selectionParameter luaTlmPower = {
     {"Tlm Power", CRSF_TEXT_SELECTION},
@@ -595,11 +593,9 @@ void RXEndpoint::registerParameters()
   }
 #endif
 
-#if defined(PLATFORM_ESP32)
   registerParameter(&luaStsServoCount, [](propertiesCommon* item, uint8_t arg){
     config.SetStsServoCount((uint8_t)arg);
   });
-#endif
 
   registerParameter(&luaSBUSFailsafeMode, [](propertiesCommon* item, uint8_t arg){
     config.SetFailsafeMode((eFailsafeMode)arg);
@@ -700,9 +696,10 @@ void RXEndpoint::updateParameters()
   }
 #endif
 
+  bool stsActive = (config.GetSerialProtocol() == PROTOCOL_FEETECH_STS);
 #if defined(PLATFORM_ESP32)
-  bool stsActive = (config.GetSerialProtocol() == PROTOCOL_FEETECH_STS) ||
-                   (config.GetSerial1Protocol() == PROTOCOL_SERIAL1_FEETECH_STS);
+  stsActive |= (config.GetSerial1Protocol() == PROTOCOL_SERIAL1_FEETECH_STS);
+#endif
 #if defined(HAS_SERIAL3)
   stsActive |= (config.GetSerial2Protocol() == PROTOCOL_SERIAL1_FEETECH_STS);
 #endif
@@ -716,7 +713,6 @@ void RXEndpoint::updateParameters()
   {
     LUA_FIELD_HIDE(luaStsServoCount)
   }
-#endif
 
   setTextSelectionValue(&luaSBUSFailsafeMode, config.GetFailsafeMode());
 

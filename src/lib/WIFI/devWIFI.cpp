@@ -580,6 +580,7 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     }
     #endif
     cfg["sbus-failsafe"] = config.GetFailsafeMode();
+    cfg["sts-servo-count"] = config.GetStsServoCount();
     cfg["modelid"] = config.GetModelId();
     cfg["force-tlm"] = config.GetForceTlmOff();
     cfg["vbind"] = config.GetBindStorage();
@@ -815,6 +816,11 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
 
   uint8_t failsafe = json["sbus-failsafe"] | 0;
   config.SetFailsafeMode((eFailsafeMode)failsafe);
+
+  if (json["sts-servo-count"].is<JsonVariant>())
+  {
+    config.SetStsServoCount(json["sts-servo-count"]);
+  }
 
   long modelid = json["modelid"] | 255;
   if (modelid < 0 || modelid > 63) modelid = 255;
