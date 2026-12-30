@@ -91,6 +91,10 @@ public:
      */
     static void phaseShift(int32_t newPhaseShift);
 
+    // Exclude the timer callback during a short main-loop state transition.
+    static void lockCallback();
+    static void unlockCallback();
+
     static volatile bool running;
     static volatile bool isTick;
 

@@ -812,7 +812,9 @@ static void ConfigChangeCommit()
   // Change params after the blocking finishes as a rate change will change the radio freq
   ChangeRadioParams();
   // Clear the commitInProgress flag so normal processing resumes
+  hwTimer::lockCallback();
   commitInProgress = false;
+  hwTimer::unlockCallback();
   devicesTriggerEvent(changes);
 }
 
@@ -844,10 +846,15 @@ static void CheckConfigChangePending()
     if (syncSpamCounter > 0)
       return;
 
-    // wait until no longer transmitting
-    WaitForTransmitComplete();
-    // Set the commitInProgress flag to prevent any other RF SPI traffic during the commit from RX or scheduled TX
-    commitInProgress = true;
+    // A timer callback may start another TX after the wait; recheck while it is excluded.
+    do
+    {
+      WaitForTransmitComplete();
+      hwTimer::lockCallback();
+      if (!busyTransmitting)
+        commitInProgress = true;
+      hwTimer::unlockCallback();
+    } while (!commitInProgress);
     // If telemetry expected in the next interval, the radio was in RX mode
     // and will skip sending the next packet when the timer resumes.
     // Return to normal send mode because if the skipped packet happened

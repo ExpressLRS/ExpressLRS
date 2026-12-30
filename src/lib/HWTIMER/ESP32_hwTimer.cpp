@@ -16,6 +16,16 @@ volatile int32_t hwTimer::FreqOffset = 0;
 static hw_timer_t *timer = NULL;
 static portMUX_TYPE isrMutex = portMUX_INITIALIZER_UNLOCKED;
 
+void hwTimer::lockCallback()
+{
+    portENTER_CRITICAL(&isrMutex);
+}
+
+void hwTimer::unlockCallback()
+{
+    portEXIT_CRITICAL(&isrMutex);
+}
+
 #if defined(TARGET_RX)
 #define HWTIMER_TICKS_PER_US 5
 #else
