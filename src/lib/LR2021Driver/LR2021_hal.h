@@ -27,6 +27,11 @@ public:
     void (*IsrCallback_2)(){};
 
 private:
+    // BUSY is high for 230ms after a reset, and much shorter after a command. If it takes longer than this, it is stuck.
+    static constexpr uint32_t BUSY_STUCK_TIMEOUT_US = 500000;
+
     uint16_t pCommand = 0;
-    uint32_t pTimeout = 0;
+    // How long the next command waits for the previous one. The first one follows a reset instead. It must not
+    // wait forever, or a missing radio hangs the boot instead of being detected.
+    uint32_t pTimeout = BUSY_STUCK_TIMEOUT_US;
 };
