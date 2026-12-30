@@ -206,7 +206,7 @@ void test_periodic_torque_and_failsafe_behavior()
     usleep(1000);
     fixture.output.output.clear();
 
-    // Disconnect with FAILSAFE_NO_PULSES -> sends Torque Disable (0x00) once
+    // Disconnect with FAILSAFE_NO_PULSES -> sends Torque Disable (0x00) immediately
     connectionState = disconnected;
     fixture.serial.sendRCFrame(false, true, channels);
     TEST_ASSERT_EQUAL_UINT32(8, fixture.output.output.size());
@@ -214,9 +214,17 @@ void test_periodic_torque_and_failsafe_behavior()
     usleep(1000);
     fixture.output.output.clear();
 
-    // Subsequent disconnected ticks do not spam torque disable
+    // Subsequent disconnected ticks before STS_TORQUE_REFRESH_MS do not spam torque disable
     fixture.serial.sendRCFrame(false, true, channels);
     TEST_ASSERT_EQUAL_UINT32(0, fixture.output.output.size());
+
+    // Advance clock past STS_TORQUE_REFRESH_MS while disconnected -> refreshes Torque Disable (0x00)
+    nativeClockMs() += 600;
+    fixture.serial.sendRCFrame(false, true, channels);
+    TEST_ASSERT_EQUAL_UINT32(8, fixture.output.output.size());
+    TEST_ASSERT_EQUAL_HEX8(0x00, fixture.output.output[6]);
+    usleep(1000);
+    fixture.output.output.clear();
 
     // Reconnect -> immediately re-enables torque on next RC frame
     connectionState = connected;

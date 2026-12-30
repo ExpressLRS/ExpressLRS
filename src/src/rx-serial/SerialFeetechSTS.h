@@ -36,6 +36,6 @@ private:
     BusState busState = STS_IDLE;
     uint32_t txCompleteDeadlineUs = 0;
     uint32_t lastTorqueRefreshMs = 0;
-    bool hasSentInitialTorque = false;
-    bool torqueDisabledInFailsafe = false;
+    bool hasSentTorque = false;
+    bool lastTorqueEnabled = false;
 };

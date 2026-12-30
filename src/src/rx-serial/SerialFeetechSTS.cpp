@@ -112,23 +112,24 @@ uint32_t SerialFeetechSTS::sendRCFrame(bool frameAvailable, bool frameMissed, ui
         busState = STS_IDLE;
     }
 
+    const uint32_t now = millis();
+
     if (connectionState == disconnected)
     {
         const eFailsafeMode fsMode = config.GetFailsafeMode();
         if (fsMode == FAILSAFE_NO_PULSES)
         {
-            if (!torqueDisabledInFailsafe)
+            if (!hasSentTorque || lastTorqueEnabled || (now - lastTorqueRefreshMs) >= STS_TORQUE_REFRESH_MS)
             {
+                hasSentTorque = true;
+                lastTorqueEnabled = false;
+                lastTorqueRefreshMs = now;
                 sendTorqueCommand(false);
-                torqueDisabledInFailsafe = true;
             }
             return DURATION_IMMEDIATELY;
         }
-        if (fsMode == FAILSAFE_LAST_POSITION)
-        {
-            return DURATION_IMMEDIATELY;
-        }
-        // FAILSAFE_SET falls through to transmit failsafe channel positions
+        // FAILSAFE_LAST_POSITION (and unsupported FAILSAFE_SET): stop transmitting so servos hold last position
+        return DURATION_IMMEDIATELY;
     }
 
     if (!frameAvailable || !channelData)
@@ -137,12 +138,11 @@ uint32_t SerialFeetechSTS::sendRCFrame(bool frameAvailable, bool frameMissed, ui
     }
 
     // Periodically refresh broadcast Torque Enable (Reg 0x28 = 1) so servos powered after boot still engage
-    const uint32_t now = millis();
-    if (torqueDisabledInFailsafe || !hasSentInitialTorque || (now - lastTorqueRefreshMs) >= STS_TORQUE_REFRESH_MS)
+    if (!hasSentTorque || !lastTorqueEnabled || (now - lastTorqueRefreshMs) >= STS_TORQUE_REFRESH_MS)
     {
-        hasSentInitialTorque = true;
+        hasSentTorque = true;
+        lastTorqueEnabled = true;
         lastTorqueRefreshMs = now;
-        torqueDisabledInFailsafe = false;
         sendTorqueCommand(true);
         return DURATION_IMMEDIATELY;
     }
