@@ -313,7 +313,8 @@ static void BackpackPollAuxStates()
     bool enable = backpackVersion[0] != 0;
     if (enable)
     {
-        switch (config.GetPTREnableChannel())
+        const uint8_t source = config.GetPTREnableChannel();
+        switch (source)
         {
             case HT_OFF:
                 enable = false; break;
@@ -322,14 +323,7 @@ static void BackpackPollAuxStates()
             default:
                 // the setting can be set to any value via WiFi import, treat values beyond the last AUX as off
                 static_assert(HT_AUX12_DN / 2 + 3 == CRSF_NUM_CHANNELS - 1, "HT_AUXn must cover every AUX channel");
-                if (config.GetPTREnableChannel() > HT_AUX12_DN)
-                {
-                    enable = false;
-                    break;
-                }
-                enable = CRSF_to_BIT(ChannelData[config.GetPTREnableChannel() / 2 + 3]);
-                if (config.GetPTREnableChannel() % 2)
-                    enable = !enable;
+                enable = source <= HT_AUX12_DN && Handset::isRawAuxActive(source / 2 + 3, source % 2);
         }
     }
     if (enable != headTrackingEnabled)
