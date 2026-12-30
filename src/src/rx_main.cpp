@@ -129,7 +129,7 @@ static SerialMavlink *serialMavlink = nullptr;
 #define SERIAL_PROTOCOL_RX Serial
 
 #if defined(RADIO_ESPSDR)
-#include "early_reply.h"
+#include "prepare_reply.h"
 EarlyReplySender DataDlSender;
 EarlyReplyReceiver DataUlReceiver;
 #else
@@ -575,37 +575,6 @@ bool ICACHE_RAM_ATTR HandleSendDataDl()
     return true;
 }
 
-#if defined(RADIO_ESPSDR)
-/**
- * @brief The reply has to begin before the TOCK it belongs to, so prepare it one packet ahead
- * @return true if this packet's slot is a reply, prepared by the previous call
- */
-static bool ICACHE_RAM_ATTR PrepareNextDataDl()
-{
-    static bool prepared = false;
-    const bool tlmSent = prepared;
-    const uint8_t hopIndex = FHSSptr;
-
-    // Pretend the next packet is already here
-    OtaNonce++;
-    alreadyTLMresp = false;
-    const bool isHop = OtaNonce % ExpressLRS_currAirRate_Modparams->FHSShopInterval == 0;
-    Radio.ReplyFreq = isHop ? FHSSgetNextFreq() : Radio.currFreq;
-    // At 1:2 the ack for the previous reply isn't here yet: only every other reply carries data
-    DataDlSender.tooEarly = OtaNonce % 4;
-    prepared = HandleSendDataDl();
-    DataDlSender.waiting = prepared && !DataDlSender.tooEarly;
-    DataDlSender.tooEarly = false;
-
-    // Back to the current one
-    OtaNonce--;
-    FHSSptr = hopIndex;
-    alreadyTLMresp = tlmSent;
-
-    return tlmSent;
-}
-#endif
-
 int32_t ICACHE_RAM_ATTR HandleFreqCorr(bool value, SX12XX_Radio_Number_t radio)
 {
     int32_t tempFC = FreqCorrection;
@@ -798,6 +767,9 @@ static void ICACHE_RAM_ATTR updateDiversity()
 void ICACHE_RAM_ATTR HWtimerCallbackTock()
 {
     PFDloop.intEvent(micros()); // our internal osc just fired
+#if defined(RADIO_ESPSDR)
+    Radio.HandOver();
+#endif
 
     bool const channelDataComplete = OtaIsChannelDataComplete(ChannelData);
     if (channelDataComplete)
@@ -834,7 +806,7 @@ void ICACHE_RAM_ATTR HWtimerCallbackTock()
     HandleFHSS();
     updateDiversity();
 #if defined(RADIO_ESPSDR)
-    bool tlmSent = PrepareNextDataDl();
+    bool tlmSent = PrepareReply(DataDlSender, alreadyTLMresp, HandleSendDataDl);
 #else
     bool tlmSent = HandleSendDataDl();
 #endif
@@ -1733,7 +1705,7 @@ static void cycleRfMode(unsigned long now)
         return;
 
     // Actually cycle the RF mode if not LOCK_ON_FIRST_CONNECTION
-    if (LockRFmode == false && (now - RFmodeLastCycled) > (cycleInterval * RFmodeCycleMultiplier))
+    if (LockRFmode == false && (int32_t)(now - RFmodeLastCycled) > (int32_t)(cycleInterval * RFmodeCycleMultiplier))
     {
         RFmodeLastCycled = now;
         LastSyncPacket = now;           // reset this variable
@@ -2194,7 +2166,7 @@ void loop()
         RFmodeLastCycled = now;         // reset this variable to stop rf mode switching and add extra time
     }
 
-    if (connectionState == tentative && (now - LastSyncPacket > ExpressLRS_currAirRate_RFperfParams->RxLockTimeoutMs))
+    if (connectionState == tentative && ((int32_t)(now - LastSyncPacket) > ExpressLRS_currAirRate_RFperfParams->RxLockTimeoutMs))
     {
         DBGLN("Bad sync, aborting");
         LostConnection(true);

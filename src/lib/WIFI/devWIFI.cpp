@@ -151,6 +151,9 @@ void setWifiUpdateMode()
 // configured over WiFi.
 void setWifiUpdateModeLinkActive()
 {
+#if defined(RADIO_ESPSDR)
+  return setWifiUpdateMode(); // WiFi needs the same radio
+#endif
   InBindingMode = false;
   wifiModeActive = true;
   devicesTriggerEvent(EVENT_CONNECTION_CHANGED);

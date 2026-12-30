@@ -14,9 +14,14 @@
 #include <string.h>
 
 /* In RAM: the ESP32-S3 has half the instruction cache of the ESP32, too little for the decoder */
-#define HOT IRAM_ATTR __attribute__((noinline))
+#define RAM_CODE IRAM_ATTR __attribute__((noinline))
+#if defined(PLATFORM_ESP32_C3)          /* it has time for this, but no RAM to spare */
+#define HOT __attribute__((noinline))
+#else
+#define HOT RAM_CODE
+#endif
 
-#define LORA_RING 8192u         /* samples; must divide 65536 */
+#define LORA_RING RING          /* samples; must divide 65536 */
 
 static const DRAM_ATTR int8_t k_cos[16] = {127, 117, 90, 49, 0, -49, -90, -117, -127, -117, -90, -49, 0, 49, 90, 117};
 

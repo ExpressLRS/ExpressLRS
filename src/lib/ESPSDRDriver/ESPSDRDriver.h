@@ -35,6 +35,13 @@ public:
 
     // Sends after the next packet on ReplyFreq, then receives again by itself. Does not call TXdoneCallback
     void TXnb(uint8_t *data, bool sendGeminiBuffer, uint8_t *dataGemini, SX12XX_Radio_Number_t radioNumber);
+#if defined(PLATFORM_ESP32_C3)
+    static constexpr unsigned REPLY_AHEAD = 2;  // Replies have to be prepared this many packets ahead
+    void HandOver();                            // Calls RXdoneCallback with the packet that is due at this TOCK
+#else
+    static constexpr unsigned REPLY_AHEAD = 1;
+    void HandOver() {}
+#endif
     void SetOutputPower(int8_t power) {}
     void startCWTest(uint32_t freq, SX12XX_Radio_Number_t radioNumber) {}
 

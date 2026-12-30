@@ -10,6 +10,7 @@
 #define CYC_US     240u
 #define RING       8192u
 #define UNIT_MAX   8000u        /* recorded before the banks swap; the rest is margin for a late swap */
+#include "timer_xtensa.h"
 #define BANK(b)    ((uint32_t *)((b) ? 0x3fff0000 : 0x3ffe8000))
 #define GAIN_MAX   72u
 #define DUMP_CTRL  0x60033d90u
