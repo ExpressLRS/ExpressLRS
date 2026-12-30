@@ -731,6 +731,7 @@ static void UARTdisconnected()
 {
   hwTimer::stop();
   setConnectionState(noCrossfire);
+  Handset::clearRawAuxSwitches();
   // Since not going from connected -> disconnected, set LQ=0 to make sure the handset knows we stopped TXing when it comes back
   linkStats.uplink_Link_quality = 0;
 }
@@ -790,6 +791,7 @@ void ModelUpdateReq()
   // Force synspam with the current rate parameters in case already have a connection established
   if (config.SetModelId(crsfTransmitter.modelId))
   {
+    Handset::clearRawAuxSwitches();
     syncSpamCounter = syncSpamAmount;
     syncSpamCounterAfterRateChange = syncSpamAmountAfterRateChange;
     ModelUpdatePending = true;

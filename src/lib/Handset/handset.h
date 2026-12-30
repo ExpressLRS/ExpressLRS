@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include "common.h"
+#include "crsf_protocol.h"
 
 typedef void (*RcChannelsOverrideCallback_fn)(uint32_t channels[], size_t channelCnt);
 
@@ -87,9 +89,36 @@ public:
      */
     void PerformChannelOverrides(uint32_t channels[], size_t channelCount)
     {
+        // HT Enable can be on an AUX that the override itself replaces. Sample
+        // the handset here, without ever publishing a raw frame to the RF task.
+        #if defined(PLATFORM_ESP32) || defined(UNIT_TEST)
+        static_assert(CRSF_NUM_CHANNELS <= 16, "Two bits per channel must fit in one word");
+        uint32_t switches = 0;
+        for (unsigned ch = AUX1; ch < channelCount && ch < CRSF_NUM_CHANNELS; ++ch)
+        {
+            switches |= (CRSF_to_BIT(channels[ch]) ? AUX_HIGH : AUX_LOW) << (2 * ch);
+        }
+        // A short PPM frame leaves the remaining channels alone, like RCDataReceived.
+        if (channelCount < CRSF_NUM_CHANNELS)
+        {
+            switches |= rawAuxSwitches().load(std::memory_order_relaxed) & (~0U << (2 * channelCount));
+        }
+        rawAuxSwitches().store(switches, std::memory_order_relaxed);
+        #endif
+
         if (RcChannelsOverrideCallback)
             RcChannelsOverrideCallback(channels, channelCount);
     }
+
+    static bool isRawAuxActive(unsigned ch, bool inverted)
+    {
+        if (ch < AUX1 || ch >= CRSF_NUM_CHANNELS)
+            return false;
+        const uint32_t mask = (inverted ? AUX_LOW : AUX_HIGH) << (2 * ch);
+        return (rawAuxSwitches().load(std::memory_order_relaxed) & mask) != 0;
+    }
+
+    static void clearRawAuxSwitches() { rawAuxSwitches().store(0, std::memory_order_relaxed); }
 
     /**
      * Inform the handset that a valid RC packet has been received
@@ -127,6 +156,16 @@ protected:
     int32_t RequestedRCpacketInterval = 5000; // default to 200hz as per 'normal'
 
 private:
+    // Neither polarity is active until the handset supplies the channel.
+    static constexpr uint32_t AUX_HIGH = 1;
+    static constexpr uint32_t AUX_LOW = 2;
+    static std::atomic<uint32_t> &rawAuxSwitches()
+    {
+        // Backpack can poll on the other core while AutoDetect replaces the handset.
+        static std::atomic<uint32_t> switches{0};
+        return switches;
+    }
+
     volatile uint32_t RCdataLastRecv = 0;
 };
 
