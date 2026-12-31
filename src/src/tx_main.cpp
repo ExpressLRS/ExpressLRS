@@ -39,10 +39,6 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #include "TXOTAConnector.h"
 #include "TXUSBConnector.h"
 
-#if defined(Regulatory_Domain_EU_CE_2400)
-#include "LbtPendingTx.h"
-#endif
-
 #if defined(PLATFORM_ESP8266)
 #include <user_interface.h>
 #endif
@@ -86,10 +82,31 @@ LQCALC<100> LqTQly;
 
 volatile bool busyTransmitting;
 #if defined(Regulatory_Domain_EU_CE_2400)
-static LbtPendingTx lbtPendingTx;
-#if defined(PLATFORM_ESP32)
-static portMUX_TYPE lbtPendingTxMux = portMUX_INITIALIZER_UNLOCKED;
-#endif
+// Set when LBT skips sending a packet, until its TXdone has run: by the main loop
+// once TOA has passed, or by the next tick if the loop is late.
+static volatile bool lbtTxDonePending;
+static uint32_t lbtTxSkippedMicros;
+
+static void ICACHE_RAM_ATTR LbtSkippedTxDoneFromISR()
+{
+  if (lbtTxDonePending)
+  {
+    lbtTxDonePending = false;
+    Radio.TXdoneCallback();
+  }
+}
+
+// Main loop only. The timer interrupt is attached in setup(), so it runs on this
+// core and noInterrupts() keeps the tick out between the check and the TXdone.
+static void LbtSkippedTxDone(bool force = false)
+{
+  if (!lbtTxDonePending)
+    return;
+  noInterrupts();
+  if (force || micros() - lbtTxSkippedMicros >= ExpressLRS_currAirRate_RFperfParams->TOA)
+    LbtSkippedTxDoneFromISR();
+  interrupts();
+}
 #endif
 static volatile bool ModelUpdatePending;
 
@@ -646,14 +663,9 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   if (transmittingRadio == SX12XX_Radio_NONE)
   {
     // No packet will be sent due to LBT.
-    // Complete at the usual TX-done time, or before the next timer tick.
-    #if defined(PLATFORM_ESP32)
-    portENTER_CRITICAL_ISR(&lbtPendingTxMux);
-    #endif
-    lbtPendingTx.start(micros(), ExpressLRS_currAirRate_RFperfParams->TOA);
-    #if defined(PLATFORM_ESP32)
-    portEXIT_CRITICAL_ISR(&lbtPendingTxMux);
-    #endif
+    // Run TXdoneCallback() at TOA, when the IRQ would normally trigger, to prepare for TLM.
+    lbtTxSkippedMicros = micros();
+    lbtTxDonePending = true;
   }
   else
 #endif
@@ -671,7 +683,68 @@ void ICACHE_RAM_ATTR nonceAdvance()
   }
 }
 
-#include "tx_timer.inc"
+/*
+ * Called as the TOCK timer ISR when there is a CRSF connection from the handset
+ */
+void ICACHE_RAM_ATTR timerCallback()
+{
+#if defined(Regulatory_Domain_EU_CE_2400)
+  // The main loop is late: finish the skipped packet before the nonce advances.
+  LbtSkippedTxDoneFromISR();
+#endif
+  /* If we are busy writing to EEPROM (committing config changes) then we just advance the nonces, i.e. no SPI traffic */
+  if (commitInProgress)
+  {
+    nonceAdvance();
+    return;
+  }
+
+  // Sync OpenTX to this point
+  if (!(OtaNonce % ExpressLRS_currAirRate_Modparams->numOfSends))
+  {
+    handset->JustSentRFpacket();
+  }
+
+  // Do not transmit or advance FHSS/Nonce until in disconnected/connected state
+  if (connectionState == awaitingModelId)
+    return;
+
+  // Tx Antenna Diversity
+  if ((OtaNonce % ExpressLRS_currAirRate_Modparams->numOfSends == 0 || // Swicth with new packet data
+      OtaNonce % ExpressLRS_currAirRate_Modparams->numOfSends == ExpressLRS_currAirRate_Modparams->numOfSends / 2) && // Swicth in the middle of DVDA sends
+      TelemetryRcvPhase == ttrpTransmitting) // Only switch when transmitting.  A diversity rx will send tlm back on the best antenna.  So don't switch away from it.
+  {
+    switchDiversityAntennas();
+  }
+
+  // Nonce advances on every timer tick
+  if (!InBindingMode)
+    OtaNonce++;
+
+  // If HandleTLM has started Receive mode, TLM packet reception should begin shortly
+  // Skip transmitting on this slot
+  if (TelemetryRcvPhase == ttrpPreReceiveGap)
+  {
+    TelemetryRcvPhase = ttrpExpectingTelem;
+#if defined(Regulatory_Domain_EU_CE_2400)
+    // Use downlink LQ for LBT success ratio instead for EU/CE reg domain
+    linkStats.downlink_Link_quality = LBTSuccessCalc.getLQ();
+#else
+    linkStats.downlink_Link_quality = LqTQly.getLQ();
+#endif
+    LqTQly.inc();
+    return;
+  }
+  else if (TelemetryRcvPhase == ttrpExpectingTelem && !LqTQly.currentIsSet())
+  {
+    // Indicate no telemetry packet received to the DP system
+    DynamicPower_TelemetryUpdate(DYNPOWER_UPDATE_MISSED);
+  }
+
+  TelemetryRcvPhase = ttrpTransmitting;
+
+  SendRCdataToRF();
+}
 
 static void UARTdisconnected()
 {
@@ -790,32 +863,10 @@ static void CheckConfigChangePending()
     if (syncSpamCounter > 0)
       return;
 
-    // Atomically enter commit mode after the last transmission, so the timer
-    // cannot start another LBT-skipped slot between the wait and the flag.
-#if defined(Regulatory_Domain_EU_CE_2400)
-    bool commitStarted;
-    do
-    {
-      WaitForTransmitComplete();
-  #if defined(PLATFORM_ESP32)
-      portENTER_CRITICAL(&lbtPendingTxMux);
-  #elif defined(PLATFORM_ESP8266)
-      noInterrupts();
-  #endif
-      commitStarted = !busyTransmitting;
-      if (commitStarted)
-        commitInProgress = true;
-  #if defined(PLATFORM_ESP32)
-      portEXIT_CRITICAL(&lbtPendingTxMux);
-  #elif defined(PLATFORM_ESP8266)
-      interrupts();
-  #endif
-    } while (!commitStarted);
-#else
+    // wait until no longer transmitting
     WaitForTransmitComplete();
     // Set the commitInProgress flag to prevent any other RF SPI traffic during the commit from RX or scheduled TX
     commitInProgress = true;
-#endif
     // If telemetry expected in the next interval, the radio was in RX mode
     // and will skip sending the next packet when the timer resumes.
     // Return to normal send mode because if the skipped packet happened
