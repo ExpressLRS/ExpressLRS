@@ -1330,6 +1330,8 @@ RxConfig::SetDefaults(bool commit)
 
     m_config.teamraceChannel = AUX7; // CH11
 
+    m_config.stsServoCount = 1;
+    
     if (commit)
     {
         // Prevent rebinding to the flashed UID on first boot
@@ -1408,6 +1410,16 @@ void RxConfig::SetSerialProtocol(eSerialProtocol serialProtocol)
     {
         m_config.serialProtocol = serialProtocol;
         m_modified |= EVENT_CONFIG_SERIAL_CHANGE;
+    }
+}
+
+void RxConfig::SetStsServoCount(uint8_t count)
+{
+    count = constrain(count, 1, 16);
+    if (m_config.stsServoCount != count)
+    {
+        m_config.stsServoCount = count;
+        m_modified |= EVENT_CONFIG_MODEL_CHANGED;
     }
 }
 

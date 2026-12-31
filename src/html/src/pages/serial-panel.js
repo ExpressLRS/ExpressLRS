@@ -1,6 +1,6 @@
 import {html, LitElement} from "lit"
 import {customElement, state} from "lit/decorators.js"
-import {_renderOptions} from "../utils/libs.js"
+import {_renderOptions, _uintInput} from "../utils/libs.js"
 import {elrsState, saveOptionsAndConfig} from "../utils/state.js"
 import {
     PWM_MODE_SERIAL, PWM_MODE_SERIAL2RX, PWM_MODE_SERIAL2TX, PWM_MODE_SERIAL3RX, PWM_MODE_SERIAL3TX, pwmModeFromConfig
@@ -10,6 +10,8 @@ import {SERIAL_OPTIONS1, SERIAL_OPTIONS2} from "../utils/globals.js"
 @customElement('serial-panel')
 class SerialPanel extends LitElement {
 
+    PROTOCOL_FEETECH_STS = SERIAL_OPTIONS1.indexOf('Feetech STS')
+    PROTOCOL_SERIAL1_FEETECH_STS = SERIAL_OPTIONS2.indexOf('Feetech STS')
     PROTOCOL_AIRPORT = SERIAL_OPTIONS1.length - 1
 
     @state() accessor serial1Protocol
@@ -17,6 +19,7 @@ class SerialPanel extends LitElement {
     @state() accessor serial3Protocol
     @state() accessor baudRate
     @state() accessor sbusFailsafe
+    @state() accessor stsServoCount
     @state() accessor isAirport
     @state() accessor djiArmed
 
@@ -27,6 +30,7 @@ class SerialPanel extends LitElement {
         this.serial3Protocol = elrsState.config['serial2-protocol']
         this.baudRate = elrsState.options['rcvr-uart-baud']
         this.sbusFailsafe = elrsState.config['sbus-failsafe']
+        this.stsServoCount = elrsState.config['sts-servo-count'] ?? 1
         this.djiArmed = elrsState.options['dji-permanently-armed']
         this._saveSerial = this._saveSerial.bind(this)
         this._setSbusFailsafe = this._setSbusFailsafe.bind(this)
@@ -72,16 +76,23 @@ class SerialPanel extends LitElement {
                         <label>CRSF/Airport baud</label>
                     </div>
                     ` : ''}
-                    ${this._sbusSelected() ? html`
+                    ${this._stsSelected() ? html`
+                    <div class="mui-textfield">
+                        <input id="sts-servo-count" min="1" max="16" type='number' required
+                               @input=${(e) => this.stsServoCount = Math.min(16, Math.max(1, parseInt(e.target.value) || 1))}
+                               @keypress="${_uintInput}"
+                               .value="${this.stsServoCount}" />
+                        <label for="sts-servo-count">STS Servos (1 - 16)</label>
+                    </div>
+                    ` : ''}
+                    ${this._sbusSelected() || this._stsSelected() ? html`
                     <div id="sbus-config">
-                        <div class="mui--text-title">SBUS Failsafe</div>
-                        Set the failsafe behaviour when using the SBUS protocol:<br/>
+                        <div class="mui--text-title">${this._stsSelected() && !this._sbusSelected() ? 'Serial Failsafe' : 'SBUS Failsafe'}</div>
+                        Set the failsafe behaviour when a connection to the transmitter is lost:<br/>
                         <ul>
-                            <li>"No Pulses" stops sending SBUS data when a connection to the transmitter is lost
+                            <li>"No Pulses" stops sending SBUS data (or disables Feetech STS servo torque)
                             </li>
-                            <li>"Last Position" continues to send the last received channel data along with the
-                                FAILSAFE
-                                bit set
+                            <li>"Last Position" holds the last received channel positions
                             </li>
                         </ul>
                         <br/>
@@ -90,7 +101,7 @@ class SerialPanel extends LitElement {
                                     @change=${this._setSbusFailsafe}>
                                 ${_renderOptions(['No Pulses', 'Last Position'], this.sbusFailsafe)}
                             </select>
-                            <label>SBUS Failsafe</label>
+                            <label>Failsafe Mode</label>
                         </div>
                     </div>
                     ` : ''}
@@ -194,6 +205,11 @@ class SerialPanel extends LitElement {
         return this.serial1Protocol === 2 || this.serial1Protocol === 3 || this._secondaryProtocolIs(3, 4)
     }
 
+    _stsSelected() {
+        return (!this.isAirport && this.serial1Protocol === this.PROTOCOL_FEETECH_STS) ||
+            this._secondaryProtocolIs(this.PROTOCOL_SERIAL1_FEETECH_STS)
+    }
+
     _displayPortSelected() {
         return this.serial1Protocol === 8 || this._secondaryProtocolIs(10)
     }
@@ -202,8 +218,10 @@ class SerialPanel extends LitElement {
         return (!this.isAirport && this.serial1Protocol !== elrsState.config['serial-protocol']) ||
             this.serial2Protocol !== elrsState.config['serial1-protocol'] ||
             this.serial3Protocol !== elrsState.config['serial2-protocol'] ||
-            this.sbusFailsafe !== elrsState.config['sbus-failsafe']
+            this.sbusFailsafe !== elrsState.config['sbus-failsafe'] ||
+            this.stsServoCount !== (elrsState.config['sts-servo-count'] ?? 1)
     }
+
     _optionsChanged() {
         return this.isAirport !== elrsState.options['is-airport'] ||
             this.baudRate !== elrsState.options['rcvr-uart-baud'] ||
@@ -226,7 +244,8 @@ class SerialPanel extends LitElement {
                     'serial-protocol': this.isAirport ? 0 : this.serial1Protocol,
                     'serial1-protocol': this.serial2Protocol,
                     ...(this.serial3Protocol !== undefined && {'serial2-protocol': this.serial3Protocol}),
-                    'sbus-failsafe': this.sbusFailsafe
+                    'sbus-failsafe': this.sbusFailsafe,
+                    'sts-servo-count': this.stsServoCount
                 }
             },
             () => {this.requestUpdate()}

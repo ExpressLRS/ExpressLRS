@@ -39,13 +39,13 @@ static char pwmModes[] = "50Hz;60Hz;100Hz;160Hz;333Hz;400Hz;10kHzDuty;On/Off;DSh
 static selectionParameter luaSerialProtocol = {
     {"Protocol", CRSF_TEXT_SELECTION},
     0, // value
-  "CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;MAVLink;DisplayPort;GPS;Scorpion",
+    "CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;MAVLink;DisplayPort;GPS;Scorpion;Feetech STS",
     STR_EMPTYSPACE
 };
 
 #if defined(PLATFORM_ESP32)
 // eSerial1Protocol, the protocols of Serial2 and Serial3
-#define SERIAL1_PROTOCOL_OPTIONS "Off;CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;Tramp;SmartAudio;DisplayPort;GPS;Scorpion"
+#define SERIAL1_PROTOCOL_OPTIONS "Off;CRSF;Inverted CRSF;SBUS;Inverted SBUS;SUMD;DJI RS Pro;HoTT Telemetry;Tramp;SmartAudio;DisplayPort;GPS;Scorpion;Feetech STS"
 
 static selectionParameter luaSerial1Protocol = {
     {"Protocol2", CRSF_TEXT_SELECTION},
@@ -89,6 +89,18 @@ static int8Parameter luaSourceSysId = {
       (uint8_t)255,       // value - default to 255
       (uint8_t)1,         // min
       (uint8_t)255,       // max
+    }
+  },
+  STR_EMPTYSPACE
+};
+
+static int8Parameter luaStsServoCount = {
+  {"STS Servos", CRSF_UINT8},
+  {
+    {
+      (uint8_t)1,       // value - default to 1
+      (uint8_t)1,       // min
+      (uint8_t)16,      // max
     }
   },
   STR_EMPTYSPACE
@@ -581,6 +593,10 @@ void RXEndpoint::registerParameters()
   }
 #endif
 
+  registerParameter(&luaStsServoCount, [](propertiesCommon* item, uint8_t arg){
+    config.SetStsServoCount((uint8_t)arg);
+  });
+
   registerParameter(&luaSBUSFailsafeMode, [](propertiesCommon* item, uint8_t arg){
     config.SetFailsafeMode((eFailsafeMode)arg);
   });
@@ -679,6 +695,24 @@ void RXEndpoint::updateParameters()
     setTextSelectionValue(&luaSerial2Protocol, config.GetSerial2Protocol());
   }
 #endif
+
+  bool stsActive = (config.GetSerialProtocol() == PROTOCOL_FEETECH_STS);
+#if defined(PLATFORM_ESP32)
+  stsActive |= (config.GetSerial1Protocol() == PROTOCOL_SERIAL1_FEETECH_STS);
+#endif
+#if defined(HAS_SERIAL3)
+  stsActive |= (config.GetSerial2Protocol() == PROTOCOL_SERIAL1_FEETECH_STS);
+#endif
+
+  if (stsActive)
+  {
+    setUint8Value(&luaStsServoCount, config.GetStsServoCount());
+    LUA_FIELD_SHOW(luaStsServoCount)
+  }
+  else
+  {
+    LUA_FIELD_HIDE(luaStsServoCount)
+  }
 
   setTextSelectionValue(&luaSBUSFailsafeMode, config.GetFailsafeMode());
 

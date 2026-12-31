@@ -12,6 +12,7 @@
 #include "SerialSmartAudio.h"
 #include "SerialSUMD.h"
 #include "SerialTramp.h"
+#include "SerialFeetechSTS.h"
 
 SecondarySerial serial1Port(Serial1, 1, "Serial2", somSerial1RX, somSerial1TX,
                             HARDWARE_serial1_rx, HARDWARE_serial1_tx, &RxConfig::GetSerial1Protocol);
@@ -59,6 +60,7 @@ bool SecondarySerial::hasRequiredPins(eSerial1Protocol protocol, int8_t rxPin, i
             // RX is required. GPS also uses TX when assigned, to configure the module (UBX, baud, rate),
             // but detects baud rate and NMEA/UBX by listening alone. Scorpion only receives.
             return rxPin != UNDEF_PIN;
+        case PROTOCOL_SERIAL1_FEETECH_STS: // Fall-through to default behaviour
         default:
             // Transmit only (SBUS, SUMD, DisplayPort) or half-duplex on the TX pin (HoTT, Tramp, SmartAudio)
             return txPin != UNDEF_PIN;
@@ -106,6 +108,10 @@ SerialIO *SecondarySerial::startProtocol(eSerial1Protocol protocol, int8_t rxPin
         case PROTOCOL_SERIAL1_SCORPION_TLM:
             uart.begin(38400, SERIAL_8N1, rxPin, txPin, false);
             return new SerialScorpion_TLM(uart, uart);
+        case PROTOCOL_SERIAL1_FEETECH_STS:
+            // Half-duplex serial communication over a single (TX) serial pin
+            uart.begin(1000000, SERIAL_8N1, txPin, txPin, false);
+            return new SerialFeetechSTS(uart, uart, txPin, uartNum);
         default:
             return nullptr;
     }
