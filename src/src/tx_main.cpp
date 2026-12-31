@@ -82,15 +82,30 @@ LQCALC<100> LqTQly;
 
 volatile bool busyTransmitting;
 #if defined(Regulatory_Domain_EU_CE_2400)
-// Set when LBT skips sending a packet, until its deferred TXdone has run. Only the main loop runs it.
+// Set when LBT skips sending a packet, until its TXdone has run: by the main loop
+// once TOA has passed, or by the next tick if the loop is late.
 static volatile bool lbtTxDonePending;
-static void LbtSkippedTxDone()
+static uint32_t lbtTxSkippedMicros;
+
+static void ICACHE_RAM_ATTR LbtSkippedTxDoneFromISR()
 {
   if (lbtTxDonePending)
   {
     lbtTxDonePending = false;
     Radio.TXdoneCallback();
   }
+}
+
+// Main loop only. The timer interrupt is attached in setup(), so it runs on this
+// core and noInterrupts() keeps the tick out between the check and the TXdone.
+static void LbtSkippedTxDone(bool force = false)
+{
+  if (!lbtTxDonePending)
+    return;
+  noInterrupts();
+  if (force || micros() - lbtTxSkippedMicros >= ExpressLRS_currAirRate_RFperfParams->TOA)
+    LbtSkippedTxDoneFromISR();
+  interrupts();
 }
 #endif
 static volatile bool ModelUpdatePending;
@@ -648,9 +663,9 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   if (transmittingRadio == SX12XX_Radio_NONE)
   {
     // No packet will be sent due to LBT.
-    // Defer TXdoneCallback() to prepare for TLM when the IRQ is normally triggered.
+    // Run TXdoneCallback() at TOA, when the IRQ would normally trigger, to prepare for TLM.
+    lbtTxSkippedMicros = micros();
     lbtTxDonePending = true;
-    deferExecutionMicros(ExpressLRS_currAirRate_RFperfParams->TOA, LbtSkippedTxDone);
   }
   else
 #endif
@@ -673,6 +688,10 @@ void ICACHE_RAM_ATTR nonceAdvance()
  */
 void ICACHE_RAM_ATTR timerCallback()
 {
+#if defined(Regulatory_Domain_EU_CE_2400)
+  // The main loop is late: finish the skipped packet before the nonce advances.
+  LbtSkippedTxDoneFromISR();
+#endif
   /* If we are busy writing to EEPROM (committing config changes) then we just advance the nonces, i.e. no SPI traffic */
   if (commitInProgress)
   {
@@ -830,7 +849,7 @@ static void WaitForTransmitComplete()
     if (xPortGetCoreID() == ARDUINO_RUNNING_CORE)
 #endif
     {
-      LbtSkippedTxDone();
+      LbtSkippedTxDone(true);
     }
 #endif
   }
@@ -1539,6 +1558,9 @@ void loop()
   checkBackpackUpdate();
   checkRebootTime(now);
 
+#if defined(Regulatory_Domain_EU_CE_2400)
+  LbtSkippedTxDone();
+#endif
   executeDeferredFunction(micros());
 
   HandleUARTin();
