@@ -90,6 +90,16 @@ void ICACHE_RAM_ATTR hwTimer::phaseShift(int32_t newPhaseShift)
     PhaseShift = constrain(newPhaseShiftTicks, minTicks, maxTicks);
 }
 
+#if defined(TARGET_TX)
+void hwTimer::setElapsed(uint32_t elapsedUs)
+{
+    if (timer && running)
+    {
+        timerWrite(timer, elapsedUs * HWTIMER_TICKS_PER_US);
+    }
+}
+#endif
+
 void ICACHE_RAM_ATTR hwTimer::callback(void)
 {
     if (running)

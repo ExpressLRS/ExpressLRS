@@ -91,6 +91,13 @@ public:
      */
     static void phaseShift(int32_t newPhaseShift);
 
+#if defined(PLATFORM_ESP32) && defined(TARGET_TX)
+    /**
+     * @brief Set the time since the last tick, to restore the tick grid after ticks were blocked.
+     */
+    static void setElapsed(uint32_t elapsedUs);
+#endif
+
     static volatile bool running;
     static volatile bool isTick;
 

@@ -77,6 +77,9 @@ static uint32_t LastTLMpacketRecv_Ms = 0;
 static uint32_t LinkStatsLastReported_Ms = 0;
 static uint32_t RxDisconnected_Ms = 0;
 static bool commitInProgress = false;
+#if defined(PLATFORM_ESP32)
+static volatile uint32_t lastTickUs;
+#endif
 
 LQCALC<100> LqTQly;
 
@@ -673,6 +676,10 @@ void ICACHE_RAM_ATTR nonceAdvance()
  */
 void ICACHE_RAM_ATTR timerCallback()
 {
+#if defined(PLATFORM_ESP32)
+  lastTickUs = micros();
+#endif
+
   /* If we are busy writing to EEPROM (committing config changes) then we just advance the nonces, i.e. no SPI traffic */
   if (commitInProgress)
   {
@@ -807,8 +814,31 @@ void ModelUpdateReq()
 
 static void ConfigChangeCommit()
 {
+#if defined(PLATFORM_ESP32)
+  // The timer interrupt is not serviced while flash is written, so remember the tick grid.
+  noInterrupts();
+  const uint32_t tickRefUs = lastTickUs;
+  const uint8_t tickRefNonce = OtaNonce;
+  interrupts();
+#endif
   // Write the uncommitted eeprom values (may block for a while)
   uint32_t changes = config.Commit();
+#if defined(PLATFORM_ESP32)
+  // Add the lost ticks again, else the RX loses sync
+  const uint32_t interval = ExpressLRS_currAirRate_Modparams->interval;
+  noInterrupts();
+  const uint32_t elapsedUs = micros() - tickRefUs;
+  // Short writes cannot drop a tick. A very old reference means the timer was not running.
+  if (hwTimer::running && elapsedUs >= 2 * interval && elapsedUs < 1000000U)
+  {
+    const uint32_t due = elapsedUs / interval;
+    for (uint32_t i = (uint8_t)(OtaNonce - tickRefNonce); i < due; ++i)
+      nonceAdvance();
+    FHSSsetCurrIndex(FHSSgetCurrIndex()); // nonceAdvance() does not wrap the index
+    hwTimer::setElapsed(elapsedUs % interval);
+  }
+  interrupts();
+#endif
   // Change params after the blocking finishes as a rate change will change the radio freq
   ChangeRadioParams();
   // Clear the commitInProgress flag so normal processing resumes
