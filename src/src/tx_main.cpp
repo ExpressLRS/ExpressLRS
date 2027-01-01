@@ -844,10 +844,16 @@ static void CheckConfigChangePending()
     if (syncSpamCounter > 0)
       return;
 
-    // wait until no longer transmitting
-    WaitForTransmitComplete();
     // Set the commitInProgress flag to prevent any other RF SPI traffic during the commit from RX or scheduled TX
-    commitInProgress = true;
+    while (!commitInProgress)
+    {
+      // wait until no longer transmitting
+      WaitForTransmitComplete();
+      // A tick may have started another TX since the wait, so keep it out while rechecking
+      noInterrupts();
+      commitInProgress = !busyTransmitting;
+      interrupts();
+    }
     // If telemetry expected in the next interval, the radio was in RX mode
     // and will skip sending the next packet when the timer resumes.
     // Return to normal send mode because if the skipped packet happened
