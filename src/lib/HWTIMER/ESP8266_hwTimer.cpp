@@ -14,16 +14,6 @@ volatile int32_t hwTimer::FreqOffset = 0;
 // Internal implementation specific variables
 static uint32_t NextTimeout;
 
-void hwTimer::lockCallback()
-{
-    noInterrupts();
-}
-
-void hwTimer::unlockCallback()
-{
-    interrupts();
-}
-
 #define HWTIMER_TICKS_PER_US 5
 #define HWTIMER_PRESCALER (clockCyclesPerMicrosecond() / HWTIMER_TICKS_PER_US)
 
