@@ -49,6 +49,14 @@ public:
      */
     static void resume();
 
+#if defined(PLATFORM_ESP32) && defined(TARGET_TX)
+    // Task context only; the mutex may be held across the flash commit.
+    static void lockForConfigChange();
+    static void unlockForConfigChange();
+    // Requires the mutex and interrupts disabled on the timer's core.
+    static void pauseForConfigChange();
+#endif
+
     /**
      * @brief Change the interval between callbacks.
      * The time between tick and tock is half the provided interval.
@@ -90,13 +98,6 @@ public:
      * @param newPhaseShift time in microseconds to delay the timer.
      */
     static void phaseShift(int32_t newPhaseShift);
-
-#if defined(PLATFORM_ESP32) && defined(TARGET_TX)
-    /**
-     * @brief Set the time since the last tick, to restore the tick grid after ticks were blocked.
-     */
-    static void setElapsed(uint32_t elapsedUs);
-#endif
 
     static volatile bool running;
     static volatile bool isTick;

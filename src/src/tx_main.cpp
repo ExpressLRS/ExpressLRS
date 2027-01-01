@@ -76,7 +76,7 @@ static enum { stbIdle, stbRequested, stbBoosting } syncTelemBoostState = stbIdle
 static uint32_t LastTLMpacketRecv_Ms = 0;
 static uint32_t LinkStatsLastReported_Ms = 0;
 static uint32_t RxDisconnected_Ms = 0;
-static bool commitInProgress = false;
+static volatile bool commitInProgress = false;
 #if defined(PLATFORM_ESP32)
 static volatile uint32_t lastTickUs;
 #endif
@@ -667,7 +667,7 @@ void ICACHE_RAM_ATTR nonceAdvance()
   OtaNonce++;
   if ((OtaNonce + 1) % ExpressLRS_currAirRate_Modparams->FHSShopInterval == 0)
   {
-    ++FHSSptr;
+    FHSSadvanceIndex();
   }
 }
 
@@ -815,34 +815,47 @@ void ModelUpdateReq()
 static void ConfigChangeCommit()
 {
 #if defined(PLATFORM_ESP32)
-  // The timer interrupt is not serviced while flash is written, so remember the tick grid.
+  // The timer interrupt is not serviced while flash is written, so stop the timer just
+  // after a tick and count the missed ticks afterwards, else the RX loses sync.
+  const bool wasRunning = hwTimer::running;
+  const uint8_t nonce = OtaNonce;
+  while (wasRunning && hwTimer::running && OtaNonce == nonce)
+  {
+  }
   noInterrupts();
-  const uint32_t tickRefUs = lastTickUs;
-  const uint8_t tickRefNonce = OtaNonce;
+  const uint32_t startUs = lastTickUs;
+  hwTimer::pauseForConfigChange();
   interrupts();
 #endif
   // Write the uncommitted eeprom values (may block for a while)
   uint32_t changes = config.Commit();
 #if defined(PLATFORM_ESP32)
-  // Add the lost ticks again, else the RX loses sync
-  const uint32_t interval = ExpressLRS_currAirRate_Modparams->interval;
-  noInterrupts();
-  const uint32_t elapsedUs = micros() - tickRefUs;
-  // Short writes cannot drop a tick. A very old reference means the timer was not running.
-  if (hwTimer::running && elapsedUs >= 2 * interval && elapsedUs < 1000000U)
+  if (wasRunning)
   {
-    const uint32_t due = elapsedUs / interval;
-    for (uint32_t i = (uint8_t)(OtaNonce - tickRefNonce); i < due; ++i)
+    const uint32_t interval = ExpressLRS_currAirRate_Modparams->interval;
+    const uint32_t ticks = (micros() - startUs) / interval + 1;
+    for (uint32_t i = 0; i < ticks; ++i)
+    {
       nonceAdvance();
-    FHSSsetCurrIndex(FHSSgetCurrIndex()); // nonceAdvance() does not wrap the index
-    hwTimer::setElapsed(elapsedUs % interval);
+    }
+    // Resume on a tick boundary so the next tick is on the old grid
+    while (micros() - startUs < ticks * interval)
+    {
+    }
+    // A mode change may have been requested while the timer was paused.
+    if (connectionState < MODE_STATES)
+    {
+      hwTimer::resume();
+    }
   }
-  interrupts();
 #endif
   // Change params after the blocking finishes as a rate change will change the radio freq
   ChangeRadioParams();
   // Clear the commitInProgress flag so normal processing resumes
   commitInProgress = false;
+#if defined(PLATFORM_ESP32)
+  hwTimer::unlockForConfigChange();
+#endif
   devicesTriggerEvent(changes);
 }
 
@@ -874,10 +887,25 @@ static void CheckConfigChangePending()
     if (syncSpamCounter > 0)
       return;
 
-    // wait until no longer transmitting
-    WaitForTransmitComplete();
     // Set the commitInProgress flag to prevent any other RF SPI traffic during the commit from RX or scheduled TX
-    commitInProgress = true;
+    while (!commitInProgress)
+    {
+      // wait until no longer transmitting
+      WaitForTransmitComplete();
+      // A tick may have started another TX since the wait, so keep it out while rechecking
+      noInterrupts();
+      commitInProgress = !busyTransmitting;
+      interrupts();
+    }
+#if defined(PLATFORM_ESP32)
+    hwTimer::lockForConfigChange();
+    if (connectionState >= MODE_STATES || InBindingMode)
+    {
+      commitInProgress = false;
+      hwTimer::unlockForConfigChange();
+      return;
+    }
+#endif
     // If telemetry expected in the next interval, the radio was in RX mode
     // and will skip sending the next packet when the timer resumes.
     // Return to normal send mode because if the skipped packet happened
@@ -1047,6 +1075,15 @@ static void EnterBindingMode()
   hwTimer::stop();
   WaitForTransmitComplete();
 
+#if defined(PLATFORM_ESP32)
+  hwTimer::lockForConfigChange();
+  if (InBindingMode)
+  {
+    hwTimer::unlockForConfigChange();
+    return;
+  }
+#endif
+
   // Queue up sending the Master UID as MSP packets
   SendUIDOverMSP();
 
@@ -1062,6 +1099,9 @@ static void EnterBindingMode()
   // Start transmitting again
   hwTimer::resume();
 
+#if defined(PLATFORM_ESP32)
+  hwTimer::unlockForConfigChange();
+#endif
   DBGLN("Entered binding mode at freq = %d", Radio.currFreq);
 }
 

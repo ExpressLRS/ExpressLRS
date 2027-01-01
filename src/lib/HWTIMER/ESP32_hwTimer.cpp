@@ -15,6 +15,10 @@ volatile int32_t hwTimer::FreqOffset = 0;
 // Internal implementation specific variables
 static hw_timer_t *timer = NULL;
 static portMUX_TYPE isrMutex = portMUX_INITIALIZER_UNLOCKED;
+#if defined(TARGET_TX)
+static StaticSemaphore_t timerControlStorage;
+static SemaphoreHandle_t timerControlMutex = nullptr;
+#endif
 
 #if defined(TARGET_RX)
 #define HWTIMER_TICKS_PER_US 5
@@ -27,6 +31,9 @@ void ICACHE_RAM_ATTR hwTimer::init(void (*callbackTick)(), void (*callbackTock)(
 
     if (!timer)
     {
+#if defined(TARGET_TX)
+        timerControlMutex = xSemaphoreCreateRecursiveMutexStatic(&timerControlStorage);
+#endif
         hwTimer::callbackTick = callbackTick;
         hwTimer::callbackTock = callbackTock;
         timer = timerBegin(0, (APB_CLK_FREQ / 1000000 / HWTIMER_TICKS_PER_US), true);
@@ -37,16 +44,25 @@ void ICACHE_RAM_ATTR hwTimer::init(void (*callbackTick)(), void (*callbackTock)(
 
 void ICACHE_RAM_ATTR hwTimer::stop()
 {
+#if defined(TARGET_TX)
+    lockForConfigChange();
+#endif
     if (timer && running)
     {
         running = false;
         timerAlarmDisable(timer);
         DBGLN("hwTimer stop");
     }
+#if defined(TARGET_TX)
+    unlockForConfigChange();
+#endif
 }
 
 void ICACHE_RAM_ATTR hwTimer::resume()
 {
+#if defined(TARGET_TX)
+    lockForConfigChange();
+#endif
     if (timer && !running)
     {
         // The timer must be restarted so that the new timerAlarmWrite() period is set.
@@ -67,7 +83,33 @@ void ICACHE_RAM_ATTR hwTimer::resume()
         timerAlarmEnable(timer);
         DBGLN("hwTimer resume");
     }
+#if defined(TARGET_TX)
+    unlockForConfigChange();
+#endif
 }
+
+#if defined(TARGET_TX)
+void hwTimer::lockForConfigChange()
+{
+    if (timerControlMutex)
+        xSemaphoreTakeRecursive(timerControlMutex, portMAX_DELAY);
+}
+
+void hwTimer::unlockForConfigChange()
+{
+    if (timerControlMutex)
+        xSemaphoreGiveRecursive(timerControlMutex);
+}
+
+void ICACHE_RAM_ATTR hwTimer::pauseForConfigChange()
+{
+    if (timer && running)
+    {
+        running = false;
+        timerAlarmDisable(timer);
+    }
+}
+#endif
 
 void ICACHE_RAM_ATTR hwTimer::updateInterval(uint32_t time)
 {
@@ -89,16 +131,6 @@ void ICACHE_RAM_ATTR hwTimer::phaseShift(int32_t newPhaseShift)
     int32_t newPhaseShiftTicks = newPhaseShift * HWTIMER_TICKS_PER_US;
     PhaseShift = constrain(newPhaseShiftTicks, minTicks, maxTicks);
 }
-
-#if defined(TARGET_TX)
-void hwTimer::setElapsed(uint32_t elapsedUs)
-{
-    if (timer && running)
-    {
-        timerWrite(timer, elapsedUs * HWTIMER_TICKS_PER_US);
-    }
-}
-#endif
 
 void ICACHE_RAM_ATTR hwTimer::callback(void)
 {
