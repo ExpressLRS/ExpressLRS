@@ -38,9 +38,11 @@ static uint32_t lastPTRValidTimeMs;
 [[noreturn]] static void startPassthrough(const bool useUSBSerial)
 {
     // stop everything
+    hwTimer::lockForConfigChange();
     devicesStop();
-    Radio.End();
     hwTimer::stop();
+    Radio.End();
+    hwTimer::unlockForConfigChange();
     handset->End();
 
     Stream *uplink = &CRSFHandset::Port;

@@ -325,6 +325,29 @@ void test_br915_gemini_frequencies_exclude_keep_out_zone(void)
         FHSSgetInitialGeminiFreq());
 }
 
+void test_fhss_advance_index_wraps_without_uint8_overflow()
+{
+    for (const uint16_t count : {240, 256})
+    {
+        primaryBandCount = count;
+        FHSSptr = count - 2;
+        uint16_t expected = FHSSptr;
+        for (unsigned i = 0; i < 600; ++i)
+        {
+            expected = (expected + 1) % count;
+            FHSSadvanceIndex();
+            TEST_ASSERT_EQUAL_UINT8(expected, FHSSptr);
+        }
+    }
+
+    FHSSuseDualBand = true;
+    primaryBandCount = 256;
+    secondaryBandCount = 200;
+    FHSSptr = 199;
+    FHSSadvanceIndex();
+    TEST_ASSERT_EQUAL_UINT8(0, FHSSptr);
+}
+
 // Unity setup/teardown
 void setUp()
 {
@@ -343,6 +366,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_fhss_assignment);
     RUN_TEST(test_fhss_unique);
     RUN_TEST(test_fhss_same);
+    RUN_TEST(test_fhss_advance_index_wraps_without_uint8_overflow);
     RUN_TEST(test_fhss_reg_same);
     RUN_TEST(test_fhss_no_exclusions_preserves_legacy_sequence);
     RUN_TEST(test_fhss_build_ignores_band_selection);

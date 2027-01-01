@@ -110,7 +110,7 @@ static inline uint32_t FHSSgetChannelCount(void)
 
 // how far the shared hop index may advance in the current mode. This is not any
 // one band's table length, so never size a sequence build from it
-static inline uint16_t FHSSgetSequenceCount()
+static inline __attribute__((always_inline)) uint16_t FHSSgetSequenceCount()
 {
     if (FHSSuseDualBand) // Use the smaller of the 2 bands as not to go beyond the max index for each sequence.
     {
@@ -170,6 +170,13 @@ static inline uint8_t FHSSonSyncChannel()
 static inline void FHSSsetCurrIndex(const uint8_t value)
 {
     FHSSptr = value % FHSSgetSequenceCount();
+}
+
+static inline void FHSSadvanceIndex()
+{
+    ++FHSSptr;
+    if (FHSSptr >= FHSSgetSequenceCount())
+        FHSSptr = 0;
 }
 
 // Advance the pointer to the next hop and return the frequency of that channel
